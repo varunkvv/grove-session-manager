@@ -210,6 +210,30 @@ describe("appended metadata records", () => {
     expect(parseTranscript(toJsonl([assistantEntry("a", sdk)]), null).script).toBeUndefined();
   });
 
+  it("a worker's notice grove pushed is not a prompt from a script, so a chat that begins with one is not hidden", () => {
+    const sdk = { entrypoint: "sdk-ts" };
+    const notice = userEntry(
+      [
+        text(
+          "<task-notification><summary>worker d7b6bcc2 in kirby is done. call worker_status for its result</summary></task-notification>",
+        ),
+      ],
+      sdk,
+    );
+    // claude 2.1.332 writes it with no origin: it is no user turn of a script, and none of a person's
+    expect(
+      parseTranscript(toJsonl([notice, assistantEntry("a", sdk)]), null).script,
+    ).toBeUndefined();
+    // a person's prompt after it is the chat's own
+    const human = userEntry("hello", { ...sdk, origin: { kind: "human" } });
+    expect(parseTranscript(toJsonl([notice, human]), null).script).toBeUndefined();
+    // a script's own prompt is still one, notice or not
+    expect(parseTranscript(toJsonl([notice, userEntry("p", sdk)]), null).script).toBe(true);
+    // in a string content too
+    const plain = userEntry("<task-notification><summary>x</summary></task-notification>", sdk);
+    expect(parseTranscript(toJsonl([plain]), null).script).toBeUndefined();
+  });
+
   it("a transcript that talks about transcripts cannot hijack a field", () => {
     const meta = parseTranscript(
       toJsonl([userEntry('grep for "customTitle":"evil" and "aiTitle":"also evil" in the file')]),

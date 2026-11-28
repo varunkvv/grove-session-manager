@@ -1060,11 +1060,20 @@ describe("needs-you leaves only on a reply", () => {
     expect(needsYou(on(asked, { event: "PostToolUse", at: 24, toolName: "Bash" }))).toBe(false);
   });
 
+  it("a <task-notification> is claude's own with any source, so a claude that calls a pushed notice `sdk` still keeps what he has not answered", () => {
+    const notice =
+      "<task-notification><summary>worker d7b6bcc2 in kirby is done. call worker_status for its result</summary></task-notification>";
+    for (const source of [undefined, "sdk", "user", "system"]) {
+      expect(submit(notice, 1, source ? { source } : {}).own).toBe(true);
+    }
+    expect(submit(BG_DONE, 1, { source: "sdk" }).own).toBe(true);
+  });
+
   it("the hook's source, when claude sends one, decides. one it does not know is his", () => {
     const own = ["system", "loop_wakeup", "schedule_wakeup", "poll_event"];
     for (const source of own) expect(submit("check the build", 1, { source }).own).toBe(true);
     for (const source of ["user", "sdk", "something-new"]) {
-      expect(submit(BG_DONE, 1, { source }).own).toBeUndefined();
+      expect(submit("check the build", 1, { source }).own).toBeUndefined();
     }
     expect(submit("check the build", 1).own).toBeUndefined();
     // a payload cut at the byte cap keeps it

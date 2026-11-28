@@ -362,6 +362,27 @@ describe("what the real stretch does not have", () => {
     });
   });
 
+  it("draws a worker's notice a host pushed as a task turn: claude 2.1.332 writes it with no origin", async () => {
+    const state = await fold([
+      prompt("start a worker", 0),
+      says("m1", text("Started."), 1),
+      userLine(
+        [
+          text(
+            "<task-notification><summary>worker d7b6bcc2 in kirby is done. call worker_status for its result</summary></task-notification>",
+          ),
+        ],
+        5,
+      ),
+      says("m2", text("It finished."), 6),
+    ]);
+    const [, b] = turns(state);
+    expect(b?.prompt).toMatchObject({
+      kind: "task",
+      text: "worker d7b6bcc2 in kirby is done. call worker_status for its result",
+    });
+  });
+
   it("a local command typed as plain text (/code-review in the sdk) keeps its output", async () => {
     const state = await fold([
       userLine([text("/code-review high https://example.com/pull/1")], 0),

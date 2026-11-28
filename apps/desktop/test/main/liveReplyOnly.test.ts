@@ -16,6 +16,10 @@ afterEach(() => {
 const BG_DONE =
   "<task-notification>\n<task-id>bpkrrp69r</task-id>\n<status>completed</status>\n<summary>Background command done</summary>\n</task-notification>";
 
+/** what grove pushes when a worker finishes: no <status>, no <task-id>, and no origin in the transcript */
+const WORKER_DONE =
+  "<task-notification><summary>worker d7b6bcc2 in kirby is done. call worker_status for its result</summary></task-notification>";
+
 /** a live service over a fresh state dir, or `from`'s, as a restart has it */
 async function machine(from?: { dir: string }) {
   const dir = from?.dir ?? realpathSync(mkdtempSync(path.join(os.tmpdir(), "grove-reply-only-")));
@@ -85,6 +89,25 @@ describe("a needs-you leaves only on his reply or a dismiss", () => {
     await m.hook("UserPromptSubmit", { prompt: "yes, merge it" });
     expect(m.now()?.state).toBe("running");
     expect(needsYou(m.now())).toBe(false);
+  });
+
+  it("a worker's notice is claude's own turn by its prefix alone: it keeps what he has not answered", async () => {
+    const m = await machine();
+    await m.hook("UserPromptSubmit", { prompt: "open the PRs" });
+    await m.hook("Stop", { last_assistant_message: "Should I keep going?" });
+    expect(m.needs).toHaveLength(1);
+    const asked = m.now();
+
+    // 2.1.332 sends no `source`, and the transcript line has no origin: only the prefix says it
+    await m.hook("UserPromptSubmit", { prompt: WORKER_DONE });
+    expect(m.now()).toMatchObject({ state: "running", kept: asked });
+    expect(needsYou(m.now())).toBe(true);
+    await m.hook("PostToolUse", { tool_name: "Read" });
+    expect(needing(m.now())).toEqual(asked);
+    // what claude makes of it ends as any turn does, told
+    await m.hook("Stop", { last_assistant_message: "The change looks right. Merge it?" });
+    expect(m.needs).toHaveLength(2);
+    expect(m.now()).toMatchObject({ state: "waiting" });
   });
 
   it("his reply in grove chat or a dismiss (markSeen) ends what claude's own turn kept, and the turn runs on", async () => {

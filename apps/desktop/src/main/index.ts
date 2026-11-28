@@ -52,7 +52,7 @@ import { SessionService } from "./services/sessions.ts";
 import { startBackground } from "./services/startAgent.ts";
 import { TitleService } from "./services/titles.ts";
 import { sweepUploads } from "./services/uploads.ts";
-import { lastMessageOf, WorkerList, workerServer } from "./services/workers.ts";
+import { lastMessageOf, WorkerList, workerNotifier, workerServer } from "./services/workers.ts";
 import { createTray, updateTray } from "./tray.ts";
 import { createMainWindow, denyAllPermissions, lockDown } from "./window.ts";
 
@@ -341,6 +341,8 @@ async function start(): Promise<void> {
     // a test root never runs anyone's rc files
     useShell: !appEnv.customRoot,
   });
+  // set once the chat host and the worker list are up: a read can come before them
+  let workerNotices: ReturnType<typeof workerNotifier> | undefined;
   const background = new BackgroundService({
     claudeBin: () => resolveClaudeBin(appEnv.home, appEnv.claudeBinOverride ?? settings.claudePath),
     env: () => loginEnv.get(),
@@ -349,6 +351,8 @@ async function start(): Promise<void> {
     onEntries: (entries) => {
       sessions.setBackground(entries);
       live.applyBackground(entries);
+      // a worker that finished is a turn in the chat that started it
+      void workerNotices?.tell(entries);
     },
   });
 
@@ -434,7 +438,8 @@ async function start(): Promise<void> {
     onReset: (from, to, where) => {
       const project = fresh.get(from)?.project ?? projects.hitFor(from)?.project;
       fresh.delete(from);
-      void workerList.move(from, to);
+      // then a read: a notice waiting on the chat's old id can go out under the new one now
+      void workerList.move(from, to).then(() => background.read());
       fresh.set(to, { ...(project ? { project } : {}), where });
       chatWindows.rekey(from, to);
     },
@@ -444,7 +449,14 @@ async function start(): Promise<void> {
     letGo: (ids) => live.letGo(ids),
     // a dialog or an MCP server's form: no hook says it, so the host does
     onCard: (id, asks) => live.card(id, asks),
+    // a chat opened after its worker finished: a read tells it now that it can be
+    onLive: (id) => {
+      if (workerList.of(id).some(([, w]) => w.told !== true)) void background.read();
+    },
+    // a notice that died queued in its claude: told goes back, and the next read says it again
+    onLost: (uuid) => void workerNotices?.lost(uuid),
   });
+  workerNotices = workerNotifier(workerList, (id, text) => chat.notify(id, text));
   /** sessions grove chat made, until their transcript is in the list */
   const fresh: FreshChats = new Map();
   const chatWindows = new ChatWindows({
