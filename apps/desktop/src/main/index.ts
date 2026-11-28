@@ -49,8 +49,10 @@ import { Reveals } from "./services/reveal.ts";
 import { ReviewedService } from "./services/reviewed.ts";
 import { RoutingSwitches } from "./services/routingSwitches.ts";
 import { SessionService } from "./services/sessions.ts";
+import { startBackground } from "./services/startAgent.ts";
 import { TitleService } from "./services/titles.ts";
 import { sweepUploads } from "./services/uploads.ts";
+import { lastMessageOf, WorkerList, workerServer } from "./services/workers.ts";
 import { createTray, updateTray } from "./tray.ts";
 import { createMainWindow, denyAllPermissions, lockDown } from "./window.ts";
 
@@ -387,6 +389,8 @@ async function start(): Promise<void> {
     .catch((e) => log.warn("uploads sweep:", e));
   const routingSwitches = new RoutingSwitches(appEnv.appRoot);
   await routingSwitches.load();
+  const workerList = new WorkerList(appEnv.appRoot);
+  await workerList.load();
   const chat = new ChatHost({
     claudeBin: async () => {
       // a test root never runs the real claude, only a stub it names
@@ -408,11 +412,28 @@ async function start(): Promise<void> {
     // a session's switch outlives the app: routing.json, beside reviewed.json
     routingOn: (id) => routingSwitches.has(id),
     saveRouting: (id, on) => routingSwitches.set(id, on),
+    // a routing chat starts background sessions in a project and checks on them
+    workerServer: (chat, agents) =>
+      workerServer({
+        chat,
+        agents,
+        combos: () => combos.list(),
+        ownProject: (id) => fresh.get(id)?.project ?? projects.hitFor(id)?.project,
+        start: (combo, brief, extra) => startBackground({ background }, combo, brief, extra),
+        read: () => background.read(),
+        live: () => live.list(),
+        lastMessage: async (sessionId) => {
+          const row = sessions.byId(sessionId)[0];
+          return row ? lastMessageOf(row.key) : null;
+        },
+        workers: workerList,
+      }),
     keeperForks,
     // /clear: a new session in the same window, made as cmd-N makes one, until its transcript lands
     onReset: (from, to, where) => {
       const project = fresh.get(from)?.project ?? projects.hitFor(from)?.project;
       fresh.delete(from);
+      void workerList.move(from, to);
       fresh.set(to, { ...(project ? { project } : {}), where });
       chatWindows.rekey(from, to);
     },

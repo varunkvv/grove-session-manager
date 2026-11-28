@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { nextReminder, ROLE_REMINDER_EVERY } from "../../src/pure.ts";
+import { nextReminder, ORCHESTRATOR_ROLE, ROLE_REMINDER_EVERY } from "../../src/pure.ts";
 import { cleanBlockText } from "../../src/transcript/prompt.ts";
+
+const WORKER_LINE =
+  "Use start_worker for long, independent work that should be reviewed on its own, in a session the user can open. Use the Agent tool for everything else.";
+
+describe("the worker line", () => {
+  it("ends the role, and the reminder carries it too", () => {
+    expect(ORCHESTRATOR_ROLE.endsWith(`\n\n${WORKER_LINE}`)).toBe(true);
+    expect(nextReminder(undefined, true).text).toContain(WORKER_LINE);
+  });
+});
 
 describe("nextReminder", () => {
   it("reminds on the first message of a routing session, then every nth", () => {

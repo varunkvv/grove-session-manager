@@ -6,10 +6,12 @@ import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type {
+  AgentDefinition,
   CanUseTool,
   EffortLevel,
   ElicitationRequest,
   ElicitationResult,
+  McpServerConfig,
   Options,
   PermissionResult,
   PermissionUpdate,
@@ -407,6 +409,14 @@ export interface ChatHostOptions {
   keepWarmHours?: () => number | undefined;
   /** what the person changed in the routing agents, read each time a claude is started */
   routingAgents?: () => AgentEdits | undefined;
+  /**
+   * the workers server of a routing session, built for each claude that is started: the chat's id
+   * now (a /clear changes it) and the agents it was launched with
+   */
+  workerServer?: (
+    chat: () => string,
+    agents: Record<string, AgentDefinition>,
+  ) => Promise<McpServerConfig>;
   /** whether the routing agents were left on for a session, read when the session is first held */
   routingOn?: (id: string) => boolean;
   /** writes a session's routing switch down, so it is still on after a restart */
@@ -469,6 +479,16 @@ const PARENT_SESSION = new Set([
 
 export function hostEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([k]) => !PARENT_SESSION.has(k)));
+}
+
+/**
+ * a routing agent may not start workers: that is the orchestrator's call, and its schemas would be
+ * in every one of the ~20 agents' prompts. an agent inherits every tool of its parent otherwise
+ */
+function withoutWorkers(agents: Record<string, AgentDefinition>): Record<string, AgentDefinition> {
+  return Object.fromEntries(
+    Object.entries(agents).map(([name, a]) => [name, { ...a, disallowedTools: ["mcp__workers"] }]),
+  );
 }
 
 /** what claude code leaves in a session's folder when auto mode's check failed (2.1.310) */
@@ -1416,11 +1436,14 @@ export class ChatHost {
     // only here: with grove chat off the sdk is never even loaded
     const { query } = await import("@anthropic-ai/claude-agent-sdk");
     // a fork of a started claude sends what that claude was started with, a start sends the current set
+    const picked = h.routing ? resolveAgents(this.o.routingAgents?.()) : undefined;
     const agents = h.launched
       ? h.launched.agents
-      : h.routing
-        ? resolveAgents(this.o.routingAgents?.())
-        : undefined;
+      : picked && this.o.workerServer
+        ? withoutWorkers(picked)
+        : picked;
+    // the same switch as the role: workers are the orchestrator's, so a session with no agents has none
+    const routed = agents !== undefined && Object.keys(agents).length > 0;
     const [bin, env, summaries] = await Promise.all([
       this.o.claudeBin(),
       this.o.env(),
@@ -1444,7 +1467,7 @@ export class ChatHost {
         systemPrompt: {
           type: "preset",
           preset: "claude_code",
-          ...(agents && Object.keys(agents).length > 0 ? { append: ORCHESTRATOR_ROLE } : {}),
+          ...(routed ? { append: ORCHESTRATOR_ROLE } : {}),
         },
         // what the vs code extension starts every session with. checkpoints make grove's turns
         // rewindable later. the stop affordance keeps a stop from killing background agents:
@@ -1462,6 +1485,14 @@ export class ChatHost {
         includePartialMessages: true,
         // routing agents put delegated work on a cheaper model. the sdk takes them at launch only
         ...(agents ? { agents } : {}),
+        // and its workers: a fresh server each time, so a fork never shares one with the live claude.
+        // allowed by name, so no card asks before a worker starts: each is a row in grove with its own asks
+        ...(routed && this.o.workerServer
+          ? {
+              mcpServers: { workers: await this.o.workerServer(() => h.id, agents) },
+              allowedTools: ["mcp__workers"],
+            }
+          : {}),
         env: hostEnv(env),
         supportedDialogKinds: DIALOG_KINDS,
         stderr: (data) => log.warn(`chat ${h.id.slice(0, 8)}:`, data.trimEnd()),

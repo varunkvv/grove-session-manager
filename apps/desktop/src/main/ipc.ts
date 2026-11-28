@@ -90,7 +90,7 @@ import {
 } from "./services/resumeScript.ts";
 import type { Reveals } from "./services/reveal.ts";
 import type { SessionService } from "./services/sessions.ts";
-import { parseStartAgent } from "./services/startAgent.ts";
+import { claudeFailure, parseStartAgent, startBackground } from "./services/startAgent.ts";
 import { keptFolderToast } from "./services/views.ts";
 import { listFiles, readText, TEMP_ROOTS, walkFiles, within } from "./sessionFiles.ts";
 
@@ -225,13 +225,6 @@ function shortIdOf(deps: Deps, row: SessionRow): string {
   return id;
 }
 
-function notTrusted(cwd: string): AppError {
-  return new AppError(
-    "not-trusted",
-    `Claude Code has not been trusted in ${cwd} from a terminal yet. Continue in Terminal asks once - after that, sessions there go to the background from here directly.`,
-  );
-}
-
 const TERMINAL_MESSAGE =
   "Opened in Terminal. Accept the trust prompt there, and it goes to the background.";
 
@@ -270,12 +263,6 @@ async function releaseBackground(deps: Deps, row: SessionRow): Promise<void> {
       `Stopped ${id}, but Claude Code still holds it. Try again in a moment.`,
     );
   }
-}
-
-/** a claude command that failed, as something a person can read */
-function claudeFailure(what: string, out: { code: number | null; stderr: string; stdout: string }) {
-  const said = (out.stderr || out.stdout).trim().split("\n").slice(-3).join(" ");
-  return new AppError("claude-failed", said ? `${what}: ${said}` : `${what} (exit ${out.code}).`);
 }
 
 function buildHandlers(deps: Deps): Handlers {
@@ -575,25 +562,20 @@ function buildHandlers(deps: Deps): Handlers {
         return { message: `Opening ${combo.name} in ${label} on a new conversation` };
       }
 
-      // the project root as the cwd, so its CLAUDE.md and its hooks load
-      // what the person typed, and nothing added: the project's CLAUDE.md says the rest
-      // and the project's model and effort, when it has them
-      const args = backgroundArgs(startDefaults(combo), req.prompt);
       if (req.throughTerminal) {
         await openInTerminal(
           deps,
           randomUUID(),
-          claudeScriptBody({ cwd: combo.root, claudeBin: await claudeBin(deps), args }),
+          claudeScriptBody({
+            cwd: combo.root,
+            claudeBin: await claudeBin(deps),
+            args: backgroundArgs(startDefaults(combo), req.prompt),
+          }),
         );
         return { message: TERMINAL_MESSAGE };
       }
-      const res = await deps.background.dispatch(args, { cwd: combo.root });
-      if (!res.ok) {
-        throw res.notTrusted
-          ? notTrusted(combo.root)
-          : claudeFailure("claude --bg failed", res.out);
-      }
-      return { message: res.id ? `started in background · ${res.id}` : "started in background" };
+      const { shortId } = await startBackground(deps, combo, req.prompt);
+      return { message: shortId ? `started in background · ${shortId}` : "started in background" };
     },
 
     async findSessions(query, scope) {

@@ -8,7 +8,9 @@ You are the orchestrator. You align with the user, route work to the listed agen
 
 For each piece of work, pick the listed agent that is cost-effective and appropriate for the job, going by its description. Review what an agent hands back when it arrives. Do not accept it unread.
 
-Do the work yourself only when no listed agent fits.`;
+Do the work yourself only when no listed agent fits.
+
+Use start_worker for long, independent work that should be reviewed on its own, in a session the user can open. Use the Agent tool for everything else.`;
 
 /** a routing session is reminded of its role every this many messages, and on the first after a start */
 export const ROLE_REMINDER_EVERY = 8;

@@ -39,7 +39,7 @@ export function backgroundedId(stdout: string): string | undefined {
 }
 
 export type Dispatched =
-  | { ok: true; id?: string; out: ClaudeRun }
+  | { ok: true; id?: string; sessionId?: string; out: ClaudeRun }
   | { ok: false; notTrusted: boolean; out: ClaudeRun };
 
 export interface ClaudeRun {
@@ -136,7 +136,8 @@ export class BackgroundService {
   /**
    * runs a `--bg` command in `cwd` (the session's own folder, so its CLAUDE.md and hooks load),
    * then reads the supervisor again so the row shows it. the short id comes from that read when
-   * the session is known, and from the printed line otherwise.
+   * the session is known, and from the printed line otherwise. a new session's uuid is the row
+   * of that read whose short id was printed: found by matching, never derived from the prefix.
    */
   async dispatch(
     args: readonly string[],
@@ -145,9 +146,19 @@ export class BackgroundService {
     const out = await this.exec(args, { cwd: o.cwd, timeoutMs: DISPATCH_TIMEOUT_MS });
     if (out.code !== 0) return { ok: false, notTrusted: isNotTrusted(out), out };
     const entries = await this.read();
-    const known = o.sessionId ? entries?.get(o.sessionId)?.id : undefined;
-    const id = known ?? backgroundedId(out.stdout);
-    return { ok: true, ...(id ? { id } : {}), out };
+    const printed = backgroundedId(out.stdout);
+    const row = o.sessionId
+      ? entries?.get(o.sessionId)
+      : printed
+        ? [...(entries?.values() ?? [])].find((e) => e.id === printed)
+        : undefined;
+    const id = row?.id ?? printed;
+    return {
+      ok: true,
+      ...(id ? { id } : {}),
+      ...(row ? { sessionId: row.sessionId } : {}),
+      out,
+    };
   }
 
   /**
