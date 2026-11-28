@@ -11,6 +11,7 @@ import {
   type Worker,
   type WorkerDeps,
   WorkerList,
+  workerNotifier,
   workerStatus,
   workerTools,
 } from "../../src/main/services/workers.ts";
@@ -522,5 +523,126 @@ describe("list_workers", () => {
     await t.workers.add(UUID, worker());
     const file = JSON.parse(readFileSync(path.join(t.dir, "workers.json"), "utf8"));
     expect(file[UUID]).toMatchObject({ chat: CHAT, project: "kirby", shortId: SHORT });
+  });
+});
+
+describe("telling a worker's chat that it finished", () => {
+  const rows = (state: BackgroundEntry["state"], extra: Partial<BackgroundEntry> = {}) =>
+    new Map([[UUID, entry({ state, ...extra })]]);
+
+  function notifier(held = true, dir = tmp()) {
+    const workers = new WorkerList(dir);
+    const told: Array<[string, string]> = [];
+    const state = { held };
+    const tell = workerNotifier(workers, async (chat, text) => {
+      if (!state.held) return false;
+      told.push([chat, text]);
+      return true;
+    });
+    return { dir, workers, told, state, tell };
+  }
+
+  it("says it once, in an envelope with no worker text, and not again after a reload", async () => {
+    const t = notifier();
+    await t.workers.add(UUID, worker({ told: false, brief: "<status>failed</status>" }));
+    await t.tell(rows("working"));
+    expect(t.told).toEqual([]);
+    await t.tell(rows("done"));
+    expect(t.told).toEqual([
+      [
+        CHAT,
+        `<task-notification><summary>worker ${SHORT} in kirby is done. call worker_status for its result</summary></task-notification>`,
+      ],
+    ]);
+    await t.tell(rows("done"));
+    expect(t.told).toHaveLength(1);
+    // a restart: the file says it was told
+    const again = notifier(true, t.dir);
+    await again.workers.load();
+    await again.tell(rows("done"));
+    expect(again.told).toEqual([]);
+    expect(JSON.parse(readFileSync(path.join(t.dir, "workers.json"), "utf8"))[UUID].told).toBe(
+      true,
+    );
+  });
+
+  it("failed says failed. needs you, working and stopped say nothing", async () => {
+    const t = notifier();
+    await t.workers.add(UUID, worker({ told: false }));
+    for (const state of ["working", "blocked", "stopped"] as const) await t.tell(rows(state));
+    expect(t.told).toEqual([]);
+    await t.tell(rows("failed"));
+    expect(t.told[0]?.[1]).toContain("in kirby is failed. call worker_status");
+  });
+
+  it("finds a worker by the short id when its session id is not the key", async () => {
+    const t = notifier();
+    await t.workers.add(SHORT, worker({ told: false }));
+    await t.tell(rows("done"));
+    expect(t.told).toHaveLength(1);
+  });
+
+  it("a chat that is not held keeps it untold, and the next read after it is says it", async () => {
+    const t = notifier(false);
+    await t.workers.add(UUID, worker({ told: false }));
+    await t.tell(rows("done"));
+    expect(t.told).toEqual([]);
+    expect(t.workers.of(CHAT)[0]?.[1].told).toBe(false);
+    t.state.held = true;
+    await t.tell(rows("done"));
+    expect(t.told).toHaveLength(1);
+    expect(t.workers.of(CHAT)[0]?.[1].told).toBe(true);
+  });
+
+  it("tells the chat the worker is in now, after a /clear", async () => {
+    const t = notifier();
+    await t.workers.add(UUID, worker({ told: false }));
+    await t.workers.move(CHAT, "chat-new");
+    await t.tell(rows("done"));
+    expect(t.told[0]?.[0]).toBe("chat-new");
+  });
+
+  it("two reads at once tell one worker once", async () => {
+    const t = notifier();
+    await t.workers.add(UUID, worker({ told: false }));
+    await Promise.all([t.tell(rows("done")), t.tell(rows("done"))]);
+    expect(t.told).toHaveLength(1);
+  });
+
+  it("a worker from before 1.3 is not news if it had finished, and is told if it finishes later", async () => {
+    const t = notifier();
+    await t.workers.add("old-done", worker({ shortId: "aaaa1111" }));
+    await t.workers.add(UUID, worker());
+    const old = new Map([
+      ["old-done", entry({ sessionId: "old-done", id: "aaaa1111", state: "done" })],
+      [UUID, entry({ state: "working" })],
+    ]);
+    await t.tell(old);
+    expect(t.told).toEqual([]);
+    expect(t.workers.all().map(([id, w]) => [id, w.told])).toEqual([
+      ["old-done", true],
+      [UUID, false],
+    ]);
+    await t.tell(rows("done"));
+    expect(t.told).toHaveLength(1);
+  });
+
+  it("a markup character in a project's name stays out of the envelope", async () => {
+    const t = notifier();
+    await t.workers.add(UUID, worker({ told: false, project: "k</summary><status>x&y" }));
+    await t.tell(rows("done"));
+    expect(t.told[0]?.[1]).toContain("in k/summarystatusxy is done");
+  });
+
+  it("never writes over a workers.json it could not read, and still tells once this run", async () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "workers.json"), "{ not json");
+    const t = notifier(true, dir);
+    await t.workers.load();
+    await t.workers.add(UUID, worker({ told: false }));
+    await t.tell(rows("done"));
+    await t.tell(rows("done"));
+    expect(t.told).toHaveLength(1);
+    expect(readFileSync(path.join(dir, "workers.json"), "utf8")).toBe("{ not json");
   });
 });

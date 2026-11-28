@@ -39,6 +39,11 @@ export interface Worker {
   /** the first line of its brief */
   brief: string;
   at: number;
+  /**
+   * its chat has been told it finished. false: not yet. absent: written before 1.3, which told
+   * nobody (see `workerNotifier`)
+   */
+  told?: boolean;
 }
 
 /**
@@ -47,7 +52,7 @@ export interface Worker {
  * id, or its short id when claude has not said more.
  *
  * ```json
- * { "<worker session id>": { "chat": "<chat id>", "project": "kirby", "shortId": "d7b6bcc2", "brief": "…", "at": 1758600000000 } }
+ * { "<worker session id>": { "chat": "<chat id>", "project": "kirby", "shortId": "d7b6bcc2", "brief": "…", "at": 1758600000000, "told": false } }
  * ```
  */
 export class WorkerList {
@@ -78,8 +83,13 @@ export class WorkerList {
         ...(typeof v.shortId === "string" ? { shortId: v.shortId } : {}),
         brief: typeof v.brief === "string" ? v.brief : "",
         at: typeof v.at === "number" ? v.at : 0,
+        ...(typeof v.told === "boolean" ? { told: v.told } : {}),
       });
     }
+  }
+
+  all(): Array<[string, Worker]> {
+    return [...this.workers];
   }
 
   /** a chat's workers, oldest first */
@@ -91,6 +101,14 @@ export class WorkerList {
   async add(id: string, worker: Worker): Promise<boolean> {
     this.workers.set(id, worker);
     return this.save();
+  }
+
+  /** its chat has been told, or not. in the list at once, written when its turn comes */
+  async setTold(id: string, told: boolean): Promise<void> {
+    const w = this.workers.get(id);
+    if (!w) return;
+    this.workers.set(id, { ...w, told });
+    await this.save();
   }
 
   /** /clear: the chat goes on under a new id, and its workers with it */
@@ -193,6 +211,19 @@ function tail(text: string): string {
   return `…${cut}`;
 }
 
+/** the row of the read for a worker: by its session id, else by the short id it was started with */
+function rowFor(
+  id: string,
+  w: Worker,
+  entries: ReadonlyMap<string, BackgroundEntry> | null,
+): [string, BackgroundEntry | undefined] {
+  const direct = entries?.get(id);
+  if (direct) return [id, direct];
+  const short = w.shortId ?? id;
+  const found = [...(entries?.values() ?? [])].find((e) => e.id === short);
+  return [found?.sessionId ?? id, found];
+}
+
 /** the handlers of the three tools, as plain functions: the server only gives them a schema */
 export function workerTools(deps: WorkerDeps) {
   const projectNames = () =>
@@ -209,19 +240,6 @@ export function workerTools(deps: WorkerDeps) {
     deps.workers
       .of(deps.chat())
       .find(([id, w]) => id === given || (w.shortId !== undefined && w.shortId === given));
-
-  /** the row of the read for a worker: by its session id, else by the short id it was started with */
-  const rowFor = (
-    id: string,
-    w: Worker,
-    entries: ReadonlyMap<string, BackgroundEntry> | null,
-  ): [string, BackgroundEntry | undefined] => {
-    const direct = entries?.get(id);
-    if (direct) return [id, direct];
-    const short = w.shortId ?? id;
-    const found = [...(entries?.values() ?? [])].find((e) => e.id === short);
-    return [found?.sessionId ?? id, found];
-  };
 
   return {
     async start_worker(args: {
@@ -281,9 +299,10 @@ export function workerTools(deps: WorkerDeps) {
         ...(started.shortId ? { shortId: started.shortId } : {}),
         brief: brief.split("\n")[0]?.trim().slice(0, BRIEF_LINE_MAX) ?? "",
         at: Date.now(),
+        told: false,
       });
       return say(
-        `started worker ${id} in ${combo.name}. it runs in the project's own permission mode and is a row in grove. call worker_status with that id to check it.${saved ? "" : " the worker list could not be saved, so list_workers will not show it after grove restarts."}`,
+        `started worker ${id} in ${combo.name}. it runs in the project's own permission mode and is a row in grove. you are told here when it is done or failed, so do not poll. call worker_status with that id for its result.${saved ? "" : " the worker list could not be saved, so list_workers will not show it after grove restarts."}`,
       );
     },
 
@@ -393,4 +412,39 @@ export async function lastMessageOf(file: string): Promise<string | undefined> {
   const state = await readConversation(file);
   const turn = state.items.findLast((i) => i.kind === "turn");
   return turn?.kind === "turn" ? answerOf(turn.work) || undefined : undefined;
+}
+
+/**
+ * tells a worker's chat when it finishes: each read of the supervisor's rows (`claude agents`, which
+ * a state change already triggers, so no timer) goes through it. one notice per worker, then
+ * `told` is written down so a restart does not say it again. a chat that is not held here keeps it
+ * `told: false`, and what the chat's next open reads says it. runs one after another: a notify can
+ * wait on a claude starting, and a second read must not tell the same worker meanwhile
+ */
+export function workerNotifier(
+  workers: WorkerList,
+  notify: (chat: string, text: string) => Promise<boolean>,
+): (entries: ReadonlyMap<string, BackgroundEntry>) => Promise<void> {
+  let last: Promise<void> = Promise.resolve();
+  const tell = async (entries: ReadonlyMap<string, BackgroundEntry>) => {
+    for (const [id, w] of workers.all()) {
+      if (w.told === true) continue;
+      const state = rowFor(id, w, entries)[1]?.state;
+      const finished = state === "done" || state === "failed";
+      // from before 1.3, which told nobody: what had finished by now is not news
+      if (w.told === undefined) {
+        await workers.setTold(id, finished);
+        continue;
+      }
+      if (!finished) continue;
+      // no worker text and no markup of anyone's in it: core reads this envelope as claude's own turn
+      const project = w.project.replace(/[<>&]/g, "");
+      const text = `<task-notification><summary>worker ${w.shortId ?? id} in ${project} is ${state}. call worker_status for its result</summary></task-notification>`;
+      if (await notify(w.chat, text)) await workers.setTold(id, true);
+    }
+  };
+  return (entries) => {
+    last = last.then(() => tell(entries)).catch((e) => log.warn("telling a worker's chat:", e));
+    return last;
+  };
 }

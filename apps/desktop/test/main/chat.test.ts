@@ -363,26 +363,22 @@ describe("grove chat's host", () => {
     });
 
     describe("workers", () => {
-      const workerSetup = async (more: Partial<ChatHostOptions> = {}) => {
+      const workerSetup = async (
+        more: Partial<ChatHostOptions> = {},
+        fake: Record<string, string> = {},
+      ) => {
         const { createSdkMcpServer } = await import("@anthropic-ai/claude-agent-sdk");
         const made: Array<{ id: string; agents: string[] }> = [];
         let chat = SESSION;
-        const s = setup(
-          2,
-          false,
-          undefined,
-          undefined,
-          {},
-          {
-            orchestratingOn: (id) => id === SESSION,
-            workerServer: async (id, agents) => {
-              made.push({ id: id(), agents: Object.keys(agents) });
-              return createSdkMcpServer({ name: "workers", tools: [] });
-            },
-            keepWarmHours: () => 3,
-            ...more,
+        const s = setup(2, false, undefined, undefined, fake, {
+          orchestratingOn: (id) => id === SESSION,
+          workerServer: async (id, agents) => {
+            made.push({ id: id(), agents: Object.keys(agents) });
+            return createSdkMcpServer({ name: "workers", tools: [] });
           },
-        );
+          keepWarmHours: () => 3,
+          ...more,
+        });
         return { s, made, setChat: (id: string) => (chat = id), chat: () => chat };
       };
       const argvs = (s: Setup) =>
@@ -464,6 +460,118 @@ describe("grove chat's host", () => {
         expect(forkInit.agents).toEqual(inits(s)[1]?.agents);
         // one server for the claude, another for the fork
         expect(made).toHaveLength(2);
+      });
+
+      describe("a finished worker's notice", () => {
+        const NOTICE =
+          "<task-notification><summary>worker d7b6bcc2 in kirby is done. call worker_status for its result</summary></task-notification>";
+        type In = {
+          type?: string;
+          origin?: unknown;
+          message?: { content?: Array<{ text?: string }> };
+        };
+        /** the user messages claude was sent, each as its text blocks */
+        const sent = (s: Setup) =>
+          s
+            .log()
+            .flatMap((l) => ((l.in as In | undefined)?.type === "user" ? [l.in as In] : []))
+            .map((m) => ({ ...m, blocks: (m.message?.content ?? []).map((c) => c.text ?? "") }));
+        const noticed = (s: Setup) =>
+          existsSync(s.transcript) && readFileSync(s.transcript, "utf8").includes(NOTICE);
+        // off: an orchestrating send carries the role reminder, which the recording of COUNT does not know
+        const plain = { orchestratingOn: () => false };
+
+        it("is a turn of its own: the bare envelope, no origin, and the chat is running before claude says so", async () => {
+          const { s } = await workerSetup();
+          await s.host.warm(SESSION, s.where);
+          expect(await s.host.notify(SESSION, NOTICE)).toBe(true);
+          // the keeper reads a running chat as busy: no fork in the gap before claude's init
+          expect(s.host.running(SESSION)).toBe(true);
+          expect(s.host.status(SESSION).queued).toEqual([]);
+          await until(() => noticed(s), "the notice turn");
+          const [m] = sent(s);
+          expect(m?.blocks).toEqual([NOTICE]);
+          expect(m).not.toHaveProperty("origin");
+          await turnEnded(s);
+        });
+
+        it("is not the person's message: it never counts toward the role reminder", async () => {
+          const { s } = await workerSetup();
+          await s.host.send(SESSION, s.where, HELLO);
+          await turnEnded(s);
+          // the first message after a start carries the reminder
+          expect(sent(s)[0]?.blocks).toHaveLength(2);
+          // more notices than the reminder's interval
+          for (let n = 0; n < 9; n++) {
+            await s.host.notify(SESSION, NOTICE);
+            await until(() => !s.host.running(SESSION), "the notice turn to end");
+          }
+          await s.host.send(SESSION, s.where, AFTER);
+          // counted, the ninth message would have carried it again
+          const got = await until(
+            () => sent(s).find((m) => m.blocks.includes(AFTER)),
+            "the message to reach claude",
+          );
+          expect(got.blocks).toEqual([AFTER]);
+        });
+
+        it("mid-turn goes to claude to queue, and is not a row in the person's queue", async () => {
+          const { s } = await workerSetup(plain);
+          await s.host.send(SESSION, s.where, COUNT);
+          await until(() => s.host.text(SESSION).length > 0, "the count");
+          expect(await s.host.notify(SESSION, NOTICE)).toBe(true);
+          expect(s.host.status(SESSION).queued).toEqual([]);
+          await until(
+            () => sent(s).some((m) => m.blocks[0] === NOTICE),
+            "the notice to reach claude",
+          );
+          await s.host.interrupt(SESSION);
+          await until(() => noticed(s), "the notice to run after the turn");
+        });
+
+        it("holds back the relaunch of an orchestrating switch until claude has begun it", async () => {
+          // a message waiting for a turn's end starts 300ms after it
+          const { s } = await workerSetup(plain, { GROVE_FAKE_CHAT_NEXT_MS: "300" });
+          await s.host.send(SESSION, s.where, COUNT);
+          await until(() => s.host.text(SESSION).length > 0, "the count");
+          await s.host.setOrchestrating(SESSION, s.where, true);
+          await s.host.notify(SESSION, NOTICE);
+          await s.host.interrupt(SESSION);
+          await until(() => !s.host.running(SESSION), "the first turn to end");
+          // its end would have closed claude: the notice has not begun, so the switch waits
+          expect(s.host.status(SESSION)).toMatchObject({ live: true, orchestratingPending: true });
+          await until(() => !s.host.status(SESSION).live, "claude to close after the notice");
+          expect(noticed(s)).toBe(true);
+          expect(s.host.status(SESSION).orchestratingPending).toBe(false);
+        });
+
+        it("starts a reaped claude first, and one never held here is left for its next open", async () => {
+          const { s } = await workerSetup();
+          await s.host.warm(SESSION, s.where);
+          s.now.at += REAP_MS + 1;
+          s.host.reap();
+          await until(() => !s.host.hosts(SESSION), "claude to be let go");
+          expect(await s.host.notify(SESSION, NOTICE)).toBe(true);
+          expect(s.host.hosts(SESSION)).toBe(true);
+          await until(() => noticed(s), "the notice on the restarted claude");
+
+          const before = s.log().length;
+          expect(await s.host.notify("never-opened", NOTICE)).toBe(false);
+          // a window attached and not yet warmed has no folder to start claude in either
+          s.host.attach("attached-only", s.window);
+          expect(await s.host.notify("attached-only", NOTICE)).toBe(false);
+          expect(s.host.hosts("never-opened")).toBe(false);
+          expect(s.host.hosts("attached-only")).toBe(false);
+          expect(s.log()).toHaveLength(before);
+        });
+
+        it("says when a claude comes up, for what waited for one", async () => {
+          const up: string[] = [];
+          const { s } = await workerSetup({ onLive: (id) => up.push(id) });
+          await s.host.warm(SESSION, s.where);
+          await s.host.warm(SESSION, s.where);
+          expect(up).toEqual([SESSION]);
+        });
       });
     });
 

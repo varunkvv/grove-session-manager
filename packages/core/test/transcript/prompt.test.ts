@@ -132,6 +132,12 @@ describe("entries that are not a person's turn", () => {
     expect(extractUserText(e)).toBeUndefined();
   });
 
+  it("a worker's notice with no origin (claude 2.1.332 drops a host's) is skipped by its leading <", () => {
+    const notice =
+      "<task-notification><summary>worker d7b6bcc2 in kirby is done. call worker_status for its result</summary></task-notification>";
+    expect(extractUserText(userEntry([text(notice)]))).toBeUndefined();
+  });
+
   it("origin.kind human is a real turn", () => {
     expect(extractUserText(userEntry([text("hi")], { origin: { kind: "human" } }))).toBe("hi");
   });

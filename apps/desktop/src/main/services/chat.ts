@@ -430,6 +430,11 @@ export interface ChatHostOptions {
   keeperForks?: Set<string>;
   /** the keeper's fork, in place of the sdk's query: a test's */
   fork?: typeof import("@anthropic-ai/claude-agent-sdk")["query"];
+  /**
+   * a claude is up for the session, from an open, a send or a notice: what waited for one (a worker
+   * that finished while the chat was not held) can be told now
+   */
+  onLive?: (id: string) => void;
 }
 
 /** what a card no hook announces asks, as its own label says it. undefined for a tool's ask */
@@ -687,6 +692,23 @@ class Prompts implements AsyncIterable<SDKUserMessage> {
     return uuid;
   }
 
+  /**
+   * a turn the person did not type (a worker finished). no origin on purpose: claude 2.1.332 drops a
+   * task-notification one a host stamps (docs/claude-code-facts.md), so do not add it. the
+   * `<task-notification>` prefix is what marks it, and what core reads as claude's own turn
+   */
+  notice(text: string): string {
+    const uuid = randomUUID();
+    this.queue.push({
+      type: "user",
+      message: { role: "user", content: blocksFor(text, []) },
+      parent_tool_use_id: null,
+      ...({ uuid } as object),
+    });
+    this.wake?.();
+    return uuid;
+  }
+
   async *[Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
     for (;;) {
       const next = this.queue.shift();
@@ -773,6 +795,8 @@ interface Hosted {
   orchestrating?: boolean;
   /** what the last role reminder said and how many messages ago, so it is not sent on each one */
   reminded?: ReminderState;
+  /** worker notices pushed that claude has not begun: not the person's queue, but a restart waits */
+  notices: Set<string>;
   /**
    * what its claude was started with, kept for as long as its cache is: the cache keeper's fork
    * must send the same agents, which are part of the cached prefix, whatever was switched or
@@ -892,6 +916,7 @@ export class ChatHost {
         windows: new Set(),
         lastActive: this.now(),
         afterTurn: [],
+        notices: new Set(),
         commands: [],
         agents: new Map(),
         tasks: new ChatTasks(),
@@ -1039,6 +1064,28 @@ export class ChatHost {
     await go;
     await this.warm(id, where);
     if (!h.status.live) throw new Error(h.status.error ?? "Claude did not start.");
+  }
+
+  /**
+   * a worker finished: a turn of its own in this chat, started by grove and not by the person. never
+   * `send()`: it is not their reply (no reminder counted, no row in their queue, nothing marked
+   * seen). while a turn runs claude queues it. a reaped claude is started first. false when the
+   * chat is not held here or claude did not start: nothing was pushed, and the caller asks again
+   */
+  async notify(id: string, text: string): Promise<boolean> {
+    const h = this.hosted.get(id);
+    // never warmed here: no folder to start claude in. the open that does it tells what waits
+    if (!h?.where.cwd) return false;
+    await this.warm(id, h.where);
+    if (!h.q || !h.status.live) return false;
+    const queued = h.status.running;
+    h.notices.add(h.prompts.notice(text));
+    if (!queued) {
+      if (h.status.notes?.length) this.set(h, { notes: [] });
+      // as send() does: the keeper must not fork in the gap before claude's init
+      this.turnStarted(h);
+    }
+    return true;
   }
 
   /**
@@ -1248,8 +1295,9 @@ export class ChatHost {
     h.orchestrating = on;
     this.set(h, { orchestrating: on });
     if (!h.q) return;
-    // checked again at each turn's end while something holds it: a queued message would be lost
-    // with the process, and a command or Monitor left running would be stopped under the person
+    // checked again at each turn's end while something holds it: a queued message or a worker's
+    // notice claude has not begun would be lost with the process, and a command or Monitor left
+    // running would be stopped under the person
     const settle = () => {
       if (!h.q) return;
       if ((h.orchestrating === true) === (h.launched?.orchestrating === true)) {
@@ -1257,7 +1305,7 @@ export class ChatHost {
         this.set(h, { orchestratingPending: false });
         return;
       }
-      if (h.tasks.tasks.length > 0 || h.status.queued.length > 0) {
+      if (h.tasks.tasks.length > 0 || h.status.queued.length > 0 || h.notices.size > 0) {
         this.set(h, { orchestratingPending: true });
         h.afterTurn.push(settle);
         return;
@@ -1670,6 +1718,7 @@ export class ChatHost {
       });
     }
     this.o.onChange?.();
+    if (h.status.live) this.o.onLive?.(h.id);
   }
 
   /** one loop for the whole life of the query. leaving a for-await would close it */
@@ -1683,6 +1732,7 @@ export class ChatHost {
     // the process is gone: what it was asked dies with it, and the next send starts another
     h.q = undefined;
     h.prompts = new Prompts();
+    h.notices.clear();
     for (const w of h.waiting.values()) w.resolve({ behavior: "deny", message: "Stopped." });
     h.waiting.clear();
     h.text = "";
@@ -1726,6 +1776,8 @@ export class ChatHost {
       state?: string;
     };
     if (life.type === "command_lifecycle") {
+      // a worker's notice is no queued row: it only holds a restart back until claude has begun it
+      if (life.state !== "queued") h.notices.delete(life.command_uuid ?? "");
       const row = h.status.queued.find((q) => q.id === life.command_uuid);
       if (!row || life.state === "queued") return;
       const taken = life.state === "started" || life.state === "completed";
