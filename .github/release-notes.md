@@ -1,3 +1,19 @@
+## 1.1
+
+Grove can clean up the worktrees Claude makes for tasks. 1.1 adds a Worktrees panel to a project's top bar, with one button that removes the ones that are merged.
+
+New:
+
+- Worktrees in the top bar lists the worktrees in the project's worktrees folder. the merged ones come first, with the pull request, then the ones that stay and why
+- Remove N merged takes out the worktrees whose pull request github merged at the commit they are on. no confirmation, and the branch stays
+- a worktree with uncommitted changes, a locked one, one on no branch, and one with commits github did not merge is never removed
+
+Keep in mind:
+
+- it asks github through your gh, so with gh missing or logged out nothing is removed
+- ignored files in a removed worktree, like node_modules or a .env.local, go with it
+- a branch that was merged without a pull request is kept
+
 ## 1.0.1
 
 Opening a chat starts its claude right away, so the model and permission mode show before you click or type.

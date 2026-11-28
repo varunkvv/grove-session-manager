@@ -94,6 +94,13 @@ only be a reference.
 
 A working copy starts clean. Your uncommitted changes, dev servers and editor state stay in the original clone.
 
+The worktrees Claude makes for a task pile up in `<project>/worktrees/`. **Worktrees** in the project's top bar lists them,
+and **Remove N merged** takes out the ones whose pull request github merged at exactly the commit the worktree is on. It
+asks through your own `gh`, so with `gh` missing or logged out nothing is removed. A worktree with uncommitted changes, a
+locked one, one on no branch, and one with commits github did not merge is kept, and the panel says why. Removal is a
+plain `git worktree remove`, never forced, and the branch stays. Ignored files in a removed worktree (`node_modules`, a
+`.env.local`) go with it.
+
 **About** is one line on what the project is for, under 500 characters. It opens the project's `CLAUDE.md` when the
 project is made. A session does not start from it: a project is the folders work happens in, and each session has its
 own ask.
