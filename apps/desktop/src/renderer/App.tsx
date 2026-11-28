@@ -107,7 +107,7 @@ export function App() {
           ),
           query: s.filter,
           reply: !!document.querySelector("[data-reply]"),
-          panel: s.peek !== null,
+          panel: s.peek !== null || s.worktrees,
           canGoBack: s.back.length > 0,
           // the form says so itself, on any element: its fields are its own state
           formDirty: !!document.querySelector("[data-form-dirty]"),

@@ -51,6 +51,7 @@ export function go(section: Section): void {
     back: [],
     overlay: null,
     peek: null,
+    worktrees: false,
     filter: "",
     older: CLOSED,
   });
@@ -58,12 +59,26 @@ export function go(section: Section): void {
 
 /** the Usage screen, from the sidebar, the menu or the palette. Back has nowhere to go from it */
 export function goUsage(): void {
-  state().set({ view: { name: "usage" }, back: [], overlay: null, peek: null, filter: "" });
+  state().set({
+    view: { name: "usage" },
+    back: [],
+    overlay: null,
+    peek: null,
+    worktrees: false,
+    filter: "",
+  });
 }
 
 /** the Outputs screen: of the list the person came from, a project's or all of them */
 export function goOutputs(): void {
-  state().set({ view: { name: "outputs" }, back: [], overlay: null, peek: null, filter: "" });
+  state().set({
+    view: { name: "outputs" },
+    back: [],
+    overlay: null,
+    peek: null,
+    worktrees: false,
+    filter: "",
+  });
 }
 
 export function back(): void {
@@ -81,6 +96,7 @@ export function switchProject(id: ProjectId): void {
     back: [],
     overlay: null,
     peek: null,
+    worktrees: false,
     filter: "",
     older: CLOSED,
     active: { ...s.active, sessions: null },
@@ -206,7 +222,12 @@ export function openSession(
  */
 export function openRow(screen: Section, id: string): void {
   const s = state();
-  s.set({ peek: id, active: { ...s.active, [screen]: id } });
+  s.set({ peek: id, worktrees: false, active: { ...s.active, [screen]: id } });
+}
+
+/** the project's worktrees in the panel, where a session would be */
+export function openWorktrees(): void {
+  state().set({ worktrees: true, peek: null });
 }
 
 /**
@@ -444,7 +465,7 @@ export function perform(intent: Intent): void {
       back();
       break;
     case "close-panel":
-      s.set({ peek: null });
+      s.set({ peek: null, worktrees: false });
       focusScreen();
       break;
     case "clear-query":

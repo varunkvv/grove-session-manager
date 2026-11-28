@@ -88,6 +88,8 @@ export interface State {
    * screen, and going to another clears it
    */
   peek: string | null;
+  /** the project's worktrees in the panel, in a session's place. like `peek`, it closes with the list */
+  worktrees: boolean;
   /** a popover the global key handler must leave alone */
   overlay: null | "palette";
   dialog: DialogState;
@@ -123,6 +125,7 @@ export const useStore = create<State>((set) => ({
   active: { inbox: null, sessions: null },
   keys: false,
   peek: null,
+  worktrees: false,
   overlay: null,
   dialog: null,
   toasts: [],
