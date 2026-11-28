@@ -1,3 +1,26 @@
+## 1.2
+
+Routing is now called orchestrating, and a project can start its chats with it on. 1.2 also adds ⌘⇧O to turn it on or off in a chat.
+
+New:
+
+- Orchestrating by default is a switch in a project's form. new chats there start with orchestrating on, from ⌘N and from a fork before the first message
+- ⌘⇧O turns orchestrating on or off in a chat window. it is in the ⌘K palette and the ⌘/ sheet, and the model menu shows it on the switch's row
+- the switch, the chip, the agent list and the role text say orchestrating where they said routing
+
+Keep in mind:
+
+- your switches and agent edits carry over. every chat that had routing on has orchestrating on
+- a project's default only applies to chats grove starts. sessions that already exist, ones started in a terminal or the editor, and workers from start_worker are not changed
+- a chat turned off in an on-by-default project stays off
+- grove writes orchestrating.json now and leaves routing.json as it was. an older grove still reads it, as it stood at 1.2
+- saving the agents in 1.2 removes the old routingAgents key from settings.json, so going back to 1.1 shows the shipped agents
+- running chats keep "Routing is on" reminders in earlier turns and get "Orchestrating is on" from the next message
+
+Fixed:
+
+- /clear could drop a chat's orchestrating switch when its two saves landed out of order. it is one save now
+
 ## 1.1
 
 Grove can clean up the worktrees Claude makes for tasks, and a routing chat can start workers. 1.1 adds a Worktrees panel to a project's top bar, with one button that removes the ones that are merged, and three worker tools for routing chats.
