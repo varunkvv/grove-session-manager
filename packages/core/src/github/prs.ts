@@ -177,11 +177,15 @@ export interface BranchRef extends Omit<PrRef, "number" | "url"> {
   branch: string;
 }
 
-/** a PR github merged, and the commit its branch ended on */
+/** a PR github merged: the commit its branch ended on, and where it was merged to */
 export interface MergedPr {
   number: number;
   url: string;
   headRefOid: string;
+  /** the branch it was merged into. a stacked PR is merged into another feature branch */
+  baseRefName: string;
+  /** the repo's default branch, when it was asked */
+  defaultBranch: string;
 }
 
 /** at most this many PRs of one branch are read: a name reused more often than that is not */
@@ -213,17 +217,20 @@ export function mergedQuery(refs: readonly BranchRef[]): string {
     const prs = list.map(
       (r, j) =>
         `b${j}: pullRequests(headRefName: ${JSON.stringify(r.branch)}, states: MERGED, ` +
-        `first: ${MERGED_PER_BRANCH}) { nodes { number url headRefOid } }`,
+        `first: ${MERGED_PER_BRANCH}) { nodes { number url headRefOid baseRefName } }`,
     );
-    return `r${i}: repository(owner: "${first.owner}", name: "${first.repo}") { ${prs.join(" ")} }`;
+    return (
+      `r${i}: repository(owner: "${first.owner}", name: "${first.repo}") ` +
+      `{ defaultBranchRef { name } ${prs.join(" ")} }`
+    );
   });
   return `query { ${parts.join(" ")} }`;
 }
 
 /**
  * what came back, by `mergedKey`. a branch with no merged PR answers with an empty list. a repo
- * github says is not there (a null alias) has no entry: nothing is known of its branches. null
- * when stdout has no data at all
+ * github says is not there (a null alias), or has no default branch, has no entry: nothing is
+ * known of its branches. null when stdout has no data at all
  */
 export function parseMergedResponse(
   stdout: string,
@@ -234,20 +241,23 @@ export function parseMergedResponse(
   const out = new Map<string, MergedPr[]>();
   for (const [i, list] of branchesByRepo(refs).entries()) {
     const repo = data[`r${i}`];
-    if (!isObject(repo)) continue;
+    const def =
+      isObject(repo) && isObject(repo.defaultBranchRef) ? repo.defaultBranchRef.name : null;
+    if (!isObject(repo) || typeof def !== "string") continue;
     for (const [j, r] of list.entries()) {
       const answer = repo[`b${j}`];
       if (!isObject(answer) || !Array.isArray(answer.nodes)) continue;
       const prs: MergedPr[] = [];
       for (const n of answer.nodes) {
         if (!isObject(n)) continue;
-        const { number, url, headRefOid } = n;
+        const { number, url, headRefOid, baseRefName } = n;
         if (
           typeof number === "number" &&
           typeof url === "string" &&
-          typeof headRefOid === "string"
+          typeof headRefOid === "string" &&
+          typeof baseRefName === "string"
         ) {
-          prs.push({ number, url, headRefOid });
+          prs.push({ number, url, headRefOid, baseRefName, defaultBranch: def });
         }
       }
       out.set(mergedKey(r), prs);

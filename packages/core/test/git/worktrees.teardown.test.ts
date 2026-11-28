@@ -332,10 +332,12 @@ describe("the verdict on a task worktree", () => {
     locked: false,
     dirty: false,
   };
-  const pr = (n: number, headRefOid: string): MergedPr => ({
+  const pr = (n: number, headRefOid: string, baseRefName = "main"): MergedPr => ({
     number: n,
     url: `https://github.com/o/r/pull/${n}`,
     headRefOid,
+    baseRefName,
+    defaultBranch: "main",
   });
   const verdict = (over: Partial<FolderStatus>, merged?: MergedPr[]) =>
     taskVerdict({ ...healthy, ...over }, merged);
@@ -372,6 +374,16 @@ describe("the verdict on a task worktree", () => {
     // no commit known: nothing matches
     expect(verdict({ head: undefined }, [pr(13, "abc123")])).toEqual({
       keep: "HEAD is not what #13 merged",
+    });
+  });
+
+  it("keeps one whose PR was merged into another branch, a stacked PR", () => {
+    expect(verdict({}, [pr(14, "abc123", "feature/base")])).toEqual({
+      keep: "PR merged into feature/base, not main",
+    });
+    // the same commit also merged to the default branch by another PR: that one counts
+    expect(verdict({}, [pr(14, "abc123", "feature/base"), pr(15, "abc123")])).toEqual({
+      merged: pr(15, "abc123"),
     });
   });
 
@@ -493,7 +505,13 @@ describe("a working copy migrate-references moved into worktrees/", () => {
     const { folders } = await taskWorktrees(combo!);
     writeFileSync(path.join(moved, "wip.txt"), "unsaved\n");
     const [status] = await reconcileCombo({ ...combo!, folders }, { dirty: true });
-    const pr = { number: 1, url: "https://github.com/o/r/pull/1", headRefOid: status!.head! };
+    const pr = {
+      number: 1,
+      url: "https://github.com/o/r/pull/1",
+      headRefOid: status!.head!,
+      baseRefName: "main",
+      defaultBranch: "main",
+    };
     expect(taskVerdict(status!, [pr])).toEqual({ keep: "uncommitted changes" });
     const [outcome] = await teardownCombo({ ...combo!, folders });
     expect(outcome?.action).toBe("skipped-dirty");

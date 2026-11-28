@@ -62,6 +62,14 @@ import {
 
 export type Lane = "mutate" | "read";
 
+/** a task worktree as it was judged: the commit it was at is what git is told to expect */
+interface Task {
+  folder: ComboFolder;
+  row: WorktreeRow;
+  target: string;
+  head?: string;
+}
+
 /** the merged PRs of each branch by `mergedKey`, from github. null: gh is off */
 export type MergedHeads = (refs: BranchRef[]) => Promise<Map<string, MergedPr[]> | null>;
 
@@ -496,7 +504,7 @@ export class ComboService {
   private async lookAtTasks(
     combo: Combo,
     mergedHeads: MergedHeads,
-  ): Promise<{ tasks: Array<{ folder: ComboFolder; row: WorktreeRow }>; unchecked: string[] }> {
+  ): Promise<{ tasks: Task[]; unchecked: string[] }> {
     const { gitPath } = this.opts;
     const { folders, unchecked } = await taskWorktrees(combo, { gitPath });
     const statuses = await reconcileCombo({ ...combo, folders }, { gitPath, dirty: true });
@@ -524,7 +532,7 @@ export class ComboService {
           ? { pr: { number: verdict.merged.number, url: verdict.merged.url } }
           : { keep: verdict.keep }),
       };
-      return { folder: folders[i] as ComboFolder, row };
+      return { folder: folders[i] as ComboFolder, row, target: status.target, head: status.head };
     });
     return { tasks, unchecked: unchecked.map((u) => path.basename(u.repo)) };
   }
@@ -556,7 +564,11 @@ export class ComboService {
         : await this.mutate(() =>
             teardownCombo(
               { ...combo, folders: picked.map((t) => t.folder) },
-              { gitPath: this.opts.gitPath },
+              {
+                gitPath: this.opts.gitPath,
+                // one that moved since the look is left alone, under git's own lock
+                expectHead: new Map(picked.flatMap((t) => (t.head ? [[t.target, t.head]] : []))),
+              },
             ),
           );
     const outcomeOf = new Map(picked.map((t, i) => [t, outcomes[i]]));
@@ -570,7 +582,11 @@ export class ComboService {
       }
       // a removal git refused stays, with its words
       const { pr: _, ...rest } = t.row;
-      rows.push(outcome ? { ...rest, keep: TEARDOWN_WORD[outcome.action].toLowerCase() } : t.row);
+      const why =
+        outcome?.action === "untouched" && outcome.message
+          ? outcome.message
+          : outcome && TEARDOWN_WORD[outcome.action].toLowerCase();
+      rows.push(why ? { ...rest, keep: why } : t.row);
     }
     return { rows, unchecked, removed };
   }

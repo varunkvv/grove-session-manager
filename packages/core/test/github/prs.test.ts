@@ -409,18 +409,32 @@ describe("the merged PRs of a branch", () => {
     repo,
     branch,
   });
-  const pr = (n: number, oid: string) => ({
+  // a node as github answers it, and the PR parse makes of it: the repo's default branch is added
+  const pr = (n: number, oid: string, baseRefName = "main") => ({
     number: n,
     url: `https://github.com/o/r/pull/${n}`,
     headRefOid: oid,
+    baseRefName,
+  });
+  const merged = (n: number, oid: string, baseRefName = "main") => ({
+    ...pr(n, oid, baseRefName),
+    defaultBranch: "main",
   });
   const nodes = (...prs: ReturnType<typeof pr>[]) => ({ nodes: prs });
+  const repoOf = (rest: Record<string, unknown>) => ({
+    defaultBranchRef: { name: "main" },
+    ...rest,
+  });
 
   it("asks one query for every branch, a repo per alias, a branch once", () => {
     const q = mergedQuery([at("a"), at("b"), at("a"), at("c", "other")]);
     expect(q.match(/repository\(/g)).toHaveLength(2);
     expect(q.match(/headRefName: "a"/g)).toHaveLength(1);
-    expect(q).toContain('r0: repository(owner: "o", name: "r") { b0: pullRequests(');
+    expect(q).toContain(
+      'r0: repository(owner: "o", name: "r") { defaultBranchRef { name } b0: pullRequests(',
+    );
+    // where each was merged to, to tell a stacked PR from one on the default branch
+    expect(q).toContain("nodes { number url headRefOid baseRefName }");
     expect(q).toContain('r1: repository(owner: "o", name: "other")');
     expect(q).toContain("states: MERGED");
   });
@@ -435,11 +449,11 @@ describe("the merged PRs of a branch", () => {
   it("answers by key: a branch with nothing merged is an empty list, a missing repo has no entry", () => {
     const refs = [at("a"), at("b"), at("c", "gone")];
     const stdout = JSON.stringify({
-      data: { r0: { b0: nodes(pr(13, "b4f506a")), b1: nodes() }, r1: null },
+      data: { r0: repoOf({ b0: nodes(pr(13, "b4f506a")), b1: nodes() }), r1: null },
       errors: [{ type: "NOT_FOUND", path: ["r1"] }],
     });
     const found = parseMergedResponse(stdout, refs);
-    expect(found?.get(mergedKey(refs[0] as BranchRef))).toEqual([pr(13, "b4f506a")]);
+    expect(found?.get(mergedKey(refs[0] as BranchRef))).toEqual([merged(13, "b4f506a")]);
     expect(found?.get(mergedKey(refs[1] as BranchRef))).toEqual([]);
     expect(found?.has(mergedKey(refs[2] as BranchRef))).toBe(false);
     expect(found?.size).toBe(2);
@@ -449,11 +463,40 @@ describe("the merged PRs of a branch", () => {
     const refs = [at("a"), at("b")];
     const stdout = JSON.stringify({
       data: {
-        r0: { b0: { nodes: [{ number: 1 }, null, pr(2, "abc")] }, b1: null },
+        r0: repoOf({ b0: { nodes: [{ number: 1 }, null, pr(2, "abc")] }, b1: null }),
       },
     });
     const found = parseMergedResponse(stdout, refs);
-    expect(found?.get(mergedKey(refs[0] as BranchRef))).toEqual([pr(2, "abc")]);
+    expect(found?.get(mergedKey(refs[0] as BranchRef))).toEqual([merged(2, "abc")]);
+    expect(found?.has(mergedKey(refs[1] as BranchRef))).toBe(false);
+  });
+
+  it("reads where a PR was merged to beside the repo's default branch, so a stacked PR can be told", () => {
+    const refs = [at("a")];
+    const stdout = JSON.stringify({
+      data: {
+        r0: {
+          defaultBranchRef: { name: "main" },
+          b0: nodes(pr(4, "abc", "feature/base"), pr(5, "def")),
+        },
+      },
+    });
+    const found = parseMergedResponse(stdout, refs)?.get(mergedKey(refs[0] as BranchRef));
+    expect(found).toEqual([merged(4, "abc", "feature/base"), merged(5, "def")]);
+    expect(found?.map((p) => p.baseRefName === p.defaultBranch)).toEqual([false, true]);
+  });
+
+  it("a repo with no default branch in the answer, and a PR with no base, are not trusted", () => {
+    const refs = [at("a"), at("b", "empty")];
+    const noBase = { number: 1, url: "u", headRefOid: "abc" };
+    const stdout = JSON.stringify({
+      data: {
+        r0: { defaultBranchRef: { name: "main" }, b0: { nodes: [noBase, pr(2, "def")] } },
+        r1: { defaultBranchRef: null, b0: nodes(pr(3, "abc")) },
+      },
+    });
+    const found = parseMergedResponse(stdout, refs);
+    expect(found?.get(mergedKey(refs[0] as BranchRef))).toEqual([merged(2, "def")]);
     expect(found?.has(mergedKey(refs[1] as BranchRef))).toBe(false);
   });
 

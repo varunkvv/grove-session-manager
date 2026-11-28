@@ -57,7 +57,7 @@ export function Worktrees({ project, onClose }: { project: ProjectView; onClose:
         <Button
           variant="primary"
           disabled={merged.length === 0 || removing}
-          title="Takes out the merged worktrees that have no uncommitted changes. The branches stay"
+          title="Takes out the merged worktrees that have no uncommitted changes. Ignored files in them, like node_modules, go too. The branches stay"
           onClick={() => void remove()}
           data-testid="worktrees-remove"
         >

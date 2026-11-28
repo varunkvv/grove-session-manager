@@ -335,12 +335,22 @@ describe("the merged PRs of branches", () => {
   });
   const key = (r: BranchRef) => `${r.host}/o/r#${r.branch}`;
   const merged = (n: number) => ({
-    nodes: [{ number: n, url: `https://github.com/o/r/pull/${n}`, headRefOid: "abc" }],
+    nodes: [
+      {
+        number: n,
+        url: `https://github.com/o/r/pull/${n}`,
+        headRefOid: "abc",
+        baseRefName: "main",
+      },
+    ],
   });
   // every branch in the query answers merged as PR 7
   const everyOne: Reply = (args) => {
     const n = (args[3]?.match(/headRefName/g) ?? []).length;
-    const repo = Object.fromEntries(Array.from({ length: n }, (_, i) => [`b${i}`, merged(7)]));
+    const repo = {
+      defaultBranchRef: { name: "main" },
+      ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`b${i}`, merged(7)])),
+    };
     return { code: 0, stdout: JSON.stringify({ data: { r0: repo } }), stderr: "" };
   };
 
@@ -351,7 +361,13 @@ describe("the merged PRs of branches", () => {
     expect(t.graphql()).toHaveLength(2);
     expect(found?.size).toBe(25);
     expect(found?.get(key(ref("b24")))).toEqual([
-      { number: 7, url: "https://github.com/o/r/pull/7", headRefOid: "abc" },
+      {
+        number: 7,
+        url: "https://github.com/o/r/pull/7",
+        headRefOid: "abc",
+        baseRefName: "main",
+        defaultBranch: "main",
+      },
     ]);
   });
 

@@ -37,6 +37,11 @@ export interface EnsureOptions extends GitOptions {
 
 export interface TeardownOptions extends GitOptions {
   onOutcome?: (outcome: TeardownOutcome) => void;
+  /**
+   * the commit a worktree was judged at, by its target dir. one that is somewhere else when git
+   * is asked under the lock is left alone: what was decided is not what is there
+   */
+  expectHead?: ReadonlyMap<string, string>;
 }
 
 const ADD_TIMEOUT_MS = 600_000;
@@ -537,6 +542,10 @@ async function removeFolder(
       return say("failed", { message: "git still lists the worktree after a prune", git });
     }
     if (now.state !== "ok") return leave(now);
+    const expected = opts.expectHead?.get(target);
+    if (expected !== undefined && now.head !== expected) {
+      return say("untouched", { message: "changed since the look" });
+    }
 
     const dest = path.resolve(target);
     const removed = await mutate(["worktree", "remove", dest], run, REMOVE_TIMEOUT_MS);
@@ -629,10 +638,10 @@ export async function taskWorktrees(
 
 /**
  * whether a task worktree may go, from what git says of it and what github says of its branch.
- * the first match wins and anything unknown is kept. it goes only when a PR github merged ended on
- * exactly the commit the worktree is at: that covers a squash merge, which never makes the branch
- * an ancestor of main, and leaves nothing local out of what was merged. `merged` is undefined
- * when github was not asked or did not answer
+ * the first match wins and anything unknown is kept. it goes only when a PR github merged into
+ * the default branch ended on exactly the commit the worktree is at: that covers a squash merge,
+ * which never makes the branch an ancestor of main, and leaves nothing local out of what was
+ * merged. `merged` is undefined when github was not asked or did not answer
  */
 export function taskVerdict(
   status: FolderStatus,
@@ -646,6 +655,12 @@ export function taskVerdict(
   if (!merged) return { keep: "could not ask github" };
   const [first] = merged;
   if (!first) return { keep: "no merged PR" };
-  const same = merged.find((pr) => pr.headRefOid === status.head);
-  return same ? { merged: same } : { keep: `HEAD is not what #${first.number} merged` };
+  const same = merged.filter((pr) => pr.headRefOid === status.head);
+  const [stacked] = same;
+  if (!stacked) return { keep: `HEAD is not what #${first.number} merged` };
+  // a PR merged into another feature branch is not on the default branch yet
+  const home = same.find((pr) => pr.baseRefName === pr.defaultBranch);
+  return home
+    ? { merged: home }
+    : { keep: `PR merged into ${stacked.baseRefName}, not ${stacked.defaultBranch}` };
 }

@@ -128,6 +128,8 @@ describe("task worktrees", () => {
       number: n,
       url: `https://github.com/o/api/pull/${n}`,
       headRefOid,
+      baseRefName: "main",
+      defaultBranch: "main",
     });
     const says = new Map<string, MergedPr[]>([
       ["task/merged", [pr(1, head)]],
@@ -137,10 +139,10 @@ describe("task worktrees", () => {
       ["task/locked", [pr(6, head)]],
     ]);
     const asked: BranchRef[][] = [];
-    let during: () => void = () => {};
+    let during: () => void | Promise<void> = () => {};
     const github: MergedHeads = async (refs) => {
       asked.push(refs);
-      during();
+      await during();
       return new Map(
         refs.flatMap((r) => (says.has(r.branch) ? [[mergedKey(r), says.get(r.branch) ?? []]] : [])),
       );
@@ -165,7 +167,7 @@ describe("task worktrees", () => {
       says,
       asked,
       github,
-      onAsk: (f: () => void) => {
+      onAsk: (f: () => void | Promise<void>) => {
         during = f;
       },
       branches: async () => (await git(api, "branch", "--format=%(refname:short)")).split("\n"),
@@ -287,6 +289,33 @@ describe("task worktrees", () => {
       branch: "task/merged",
       keep: "kept - it has uncommitted changes",
     });
+  });
+
+  it("leaves one alone whose HEAD moved after the look: detached and committed, the commit is not lost", async () => {
+    const t = await setup();
+    // after the look judged it at the merged commit, before git removes it
+    t.onAsk(async () => {
+      await git(t.tree("merged"), "checkout", "-q", "--detach");
+      await git(t.tree("merged"), "commit", "--allow-empty", "-q", "-m", "work on a detached head");
+    });
+    const { rows, removed } = await t.svc.removeMerged(t.combo, t.github);
+    expect(removed).toBe(0);
+    expect(existsSync(t.tree("merged"))).toBe(true);
+    expect(await git(t.tree("merged"), "log", "-1", "--format=%s")).toBe("work on a detached head");
+    expect(rows.find((r) => r.name === "api-merged")).toMatchObject({
+      keep: "changed since the look",
+    });
+  });
+
+  it("keeps one whose PR was merged into another branch: a stacked PR is not on main yet", async () => {
+    const t = await setup();
+    t.says.set("task/merged", [{ ...t.pr(3, t.head), baseRefName: "feature/base" }]);
+    const { rows, removed } = await t.svc.removeMerged(t.combo, t.github);
+    expect(removed).toBe(0);
+    expect(existsSync(t.tree("merged"))).toBe(true);
+    expect(rows.find((r) => r.name === "api-merged")?.keep).toBe(
+      "PR merged into feature/base, not main",
+    );
   });
 
   it("removes nothing when github has merged none", async () => {
