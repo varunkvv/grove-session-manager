@@ -224,6 +224,12 @@ export function workerTools(deps: WorkerDeps) {
       try {
         started = await deps.start(combo, brief, extra);
       } catch (e) {
+        // the app's own line points at a Terminal button a chat does not have
+        if (e instanceof AppError && e.code === "not-trusted") {
+          return fail(
+            `claude has not been trusted in ${combo.root} yet. the user has to run claude there once in a terminal and accept the trust prompt, then you can try again.`,
+          );
+        }
         return fail(e instanceof AppError ? e.message : String(e));
       }
       const id = started.sessionId ?? started.shortId;

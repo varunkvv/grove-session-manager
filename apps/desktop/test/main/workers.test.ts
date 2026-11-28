@@ -224,15 +224,17 @@ describe("start_worker", () => {
     expect(t.started).toHaveLength(1);
   });
 
-  it("a folder claude never trusted comes back as text with the app's own line", async () => {
+  it("a folder claude never trusted says what the user does, not a button a chat lacks", async () => {
     const t = setup({
       start: async () => {
-        throw new AppError("not-trusted", "Claude Code has not been trusted in /ws/kirby");
+        throw new AppError("not-trusted", "Continue in Terminal asks once");
       },
     });
     const r = await t.tools.start_worker({ brief: "go" });
     expect(r.isError).toBe(true);
     expect(text(r)).toContain("not been trusted in /ws/kirby");
+    expect(text(r)).toContain("run claude there once in a terminal");
+    expect(text(r)).not.toContain("Continue in Terminal");
     expect(t.workers.of(CHAT)).toEqual([]);
   });
 
