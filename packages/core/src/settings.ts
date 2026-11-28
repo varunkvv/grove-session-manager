@@ -44,7 +44,7 @@ export interface Settings {
   /** what the Usage screen shows, as last picked there. absent: the account's own numbers when it is billed by use */
   usageMode?: UsageMode;
   /** what the person changed in the orchestrating agents grove ships, and the ones they made. see orchestrating/agents.ts */
-  routingAgents?: AgentEdits;
+  orchestratingAgents?: AgentEdits;
 }
 
 export const DEFAULT_SETTINGS: Settings = { editor: "vscode", appearance: "system", chat: true };
@@ -101,8 +101,9 @@ function clean(raw: unknown): Settings {
   if (raw.usageMode === "api-equivalent" || raw.usageMode === "actual") {
     s.usageMode = raw.usageMode;
   }
-  const agents = cleanEdits(raw.routingAgents);
-  if (Object.keys(agents).length > 0) s.routingAgents = agents;
+  // routingAgents is what this was called: read when the new key is not there
+  const agents = cleanEdits(raw.orchestratingAgents ?? raw.routingAgents);
+  if (Object.keys(agents).length > 0) s.orchestratingAgents = agents;
   if (typeof raw.maxParsedSessions === "number" && raw.maxParsedSessions > 0) {
     s.maxParsedSessions = Math.floor(raw.maxParsedSessions);
   }
@@ -121,6 +122,8 @@ export async function saveSettings(appRoot: string, patch: Partial<Settings>): P
     throw new Error(`settings.json is not valid JSON: ${read.message}`);
   const raw = read.status === "ok" && isObject(read.value) ? read.value : {};
   const merged: Record<string, unknown> = { ...raw, ...patch };
+  // saving the agents, or clearing them, ends the old key: left in the file it would come back
+  if ("orchestratingAgents" in patch) delete merged.routingAgents;
   for (const [k, v] of Object.entries(merged)) if (v === undefined || v === "") delete merged[k];
   await writeFileAtomic(file, stringifyLike(merged, read.status === "ok" ? read.text : undefined));
   return clean(merged);

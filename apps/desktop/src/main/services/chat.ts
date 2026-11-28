@@ -421,6 +421,8 @@ export interface ChatHostOptions {
   orchestratingOn?: (id: string) => boolean;
   /** writes a session's orchestrating switch down, so it is still on after a restart */
   saveOrchestrating?: (id: string, on: boolean) => Promise<void>;
+  /** /clear: the session goes on under a new id, and its switch (on or off) with it */
+  moveOrchestrating?: (from: string, to: string) => Promise<void>;
   /**
    * the keeper's fork ids, each added before its fork starts and never taken out: claude lists a
    * fork's process in its registry while it runs, and the live service reads past these
@@ -1820,15 +1822,9 @@ export class ChatHost {
         this.hosted.delete(from);
         h.id = m.new_conversation_id;
         this.hosted.set(h.id, h);
-        if (h.orchestrating) {
-          // the switch follows the session to its new id, as the window does
-          this.o
-            .saveOrchestrating?.(from, false)
-            .catch((e) => log.warn(`chat ${from}: orchestrating:`, e));
-          this.o
-            .saveOrchestrating?.(h.id, true)
-            .catch((e) => log.warn(`chat ${h.id}: orchestrating:`, e));
-        }
+        this.o
+          .moveOrchestrating?.(from, h.id)
+          .catch((e) => log.warn(`chat ${from}: orchestrating:`, e));
         this.set(h, { notes: [], rev: h.status.rev + 1 });
         this.o.onReset?.(from, h.id, { ...h.where, fresh: true });
         this.o.onChange?.();

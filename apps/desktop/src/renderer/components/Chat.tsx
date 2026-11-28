@@ -395,7 +395,7 @@ export function ChatApp() {
     | null
   >(null);
   /** the orchestrating agents on, for the model menu: the edits are in the settings */
-  const orchestratingEdits = useStore((st) => st.settings?.routingAgents);
+  const orchestratingEdits = useStore((st) => st.settings?.orchestratingAgents);
   const orchestratingOn = enabledCount(listAgents(orchestratingEdits));
   /** every agent of the session, read when the agents pane is open */
   const [agents, setAgents] = useState<ChatAgent[]>();

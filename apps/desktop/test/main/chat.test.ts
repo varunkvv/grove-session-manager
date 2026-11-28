@@ -1523,6 +1523,38 @@ describe("grove chat's host", () => {
     expect(s.window.sent.length).toBeGreaterThan(seen);
   });
 
+  it("/clear hands the switch to the new id in one move, whether it is on or off", async () => {
+    for (const on of [true, false]) {
+      const moved: Array<[string, string]> = [];
+      const reset: Array<[string, string]> = [];
+      const saved: Array<[string, boolean]> = [];
+      const s = setup(
+        2,
+        false,
+        undefined,
+        (from, to) => reset.push([from, to]),
+        {},
+        {
+          orchestratingOn: (id) => on && id === SESSION,
+          saveOrchestrating: async (id, v) => {
+            saved.push([id, v]);
+          },
+          moveOrchestrating: async (from, to) => {
+            moved.push([from, to]);
+          },
+        },
+      );
+      // the first message of an orchestrating session carries the role reminder, which /clear cannot
+      await s.host.send(SESSION, s.where, "hello");
+      await until(() => !s.host.status(SESSION).running, "the turn");
+      await s.host.send(SESSION, s.where, "/clear");
+      const [, to] = await until(() => reset[0], "the reset");
+      expect(moved).toEqual([[SESSION, to]]);
+      expect(saved).toEqual([]);
+      expect(s.host.status(to).orchestrating).toBe(on ? true : undefined);
+    }
+  });
+
   it("puts what claude says of its agents over what their transcripts say", () => {
     const live = [{ id: "a1", description: "lister", state: "running" as const, since: 100 }];
     const scanned = [

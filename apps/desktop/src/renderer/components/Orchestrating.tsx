@@ -43,14 +43,14 @@ const NONE: AgentEdits = {};
 
 /** the saved map, from the store: the chat window reads it from bootstrap, the main window by push */
 export const useOrchestratingEdits = (): AgentEdits =>
-  useStore((s) => s.settings?.routingAgents) ?? NONE;
+  useStore((s) => s.settings?.orchestratingAgents) ?? NONE;
 
 /** the map as saved now, not as drawn: two quick changes must both land */
-const latest = (): AgentEdits => useStore.getState().settings?.routingAgents ?? NONE;
+const latest = (): AgentEdits => useStore.getState().settings?.orchestratingAgents ?? NONE;
 
 /** the whole map goes to main. an error comes back as a line, a save goes into the store at once */
 async function persist(next: AgentEdits): Promise<string | undefined> {
-  const res = await window.grove.updateSettings({ routingAgents: next });
+  const res = await window.grove.updateSettings({ orchestratingAgents: next });
   if (!res.ok) return res.error.message;
   useStore.getState().set({ settings: res.value });
   return undefined;

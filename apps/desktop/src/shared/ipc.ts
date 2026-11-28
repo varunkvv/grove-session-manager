@@ -226,7 +226,7 @@ export interface AppSettings {
   /** what the Usage screen shows, as last picked there. absent: the account's own numbers when it is billed by use */
   usageMode?: UsageMode;
   /** edits to the orchestrating agents: what changed in the shipped ones, and the ones the person made */
-  routingAgents?: AgentEdits;
+  orchestratingAgents?: AgentEdits;
 }
 
 /**

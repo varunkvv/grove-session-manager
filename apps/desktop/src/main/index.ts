@@ -408,10 +408,11 @@ async function start(): Promise<void> {
     // the cache keeper reads it each tick: a change in Settings counts from the next one
     keepWarmHours: () => settings.keepWarmHours,
     // read at each start: an edit counts from the next claude a session starts
-    orchestratingAgents: () => settings.routingAgents,
-    // a session's switch outlives the app: routing.json, beside reviewed.json
+    orchestratingAgents: () => settings.orchestratingAgents,
+    // a session's switch outlives the app: orchestrating.json, beside reviewed.json
     orchestratingOn: (id) => orchestratingSwitches.has(id),
     saveOrchestrating: (id, on) => orchestratingSwitches.set(id, on),
+    moveOrchestrating: (from, to) => orchestratingSwitches.move(from, to),
     // an orchestrating chat starts background sessions in a project and checks on them
     workerServer: (chat, agents) =>
       workerServer({

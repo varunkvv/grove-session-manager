@@ -767,9 +767,9 @@ function buildHandlers(deps: Deps): Handlers {
       }
       // the editor sends the whole map: anything the core would drop is dropped here, not on the next load
       const clean = patch as Partial<Settings>;
-      if (clean && "routingAgents" in clean) {
-        const edits = cleanEdits(clean.routingAgents);
-        clean.routingAgents = Object.keys(edits).length > 0 ? edits : undefined;
+      if (clean && "orchestratingAgents" in clean) {
+        const edits = cleanEdits(clean.orchestratingAgents);
+        clean.orchestratingAgents = Object.keys(edits).length > 0 ? edits : undefined;
       }
       const next = await saveSettings(env.appRoot, clean);
       deps.setSettings(next);
