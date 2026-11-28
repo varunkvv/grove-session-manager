@@ -1,18 +1,26 @@
 ## 1.1
 
-Grove can clean up the worktrees Claude makes for tasks. 1.1 adds a Worktrees panel to a project's top bar, with one button that removes the ones that are merged.
+Grove can clean up the worktrees Claude makes for tasks, and a routing chat can start workers. 1.1 adds a Worktrees panel to a project's top bar, with one button that removes the ones that are merged, and three worker tools for routing chats.
 
 New:
 
 - Worktrees in the top bar lists the worktrees in the project's worktrees folder. the merged ones come first, with the pull request, then the ones that stay and why
 - Remove N merged takes out the worktrees whose pull request github merged into the default branch at the commit they are on. no confirmation, and the branch stays
 - a worktree with uncommitted changes, a locked one, one on no branch, and one with commits github did not merge is never removed
+- routing chats get start_worker, worker_status and list_workers. a worker is a normal background session, so it shows in the project's rows and asks in Needs you like any other
+- the orchestrator role says when to use a worker and when to use the Agent tool
 
 Keep in mind:
 
 - it asks github through your gh, so with gh missing or logged out nothing is removed
 - ignored files in a removed worktree, like node_modules or a .env.local, go with it
 - a branch that was merged without a pull request is kept, and so is one whose pull request was merged into another feature branch
+- a worker starts in the project's own permission mode, so expect it to ask often
+- a worker started as one of the routing agents runs on that agent's model and effort, not the project's
+- the chat starts workers without a card. each one is a visible row and needs its own approvals
+- routing agents cannot start workers, only the chat itself can
+- a chat resumed from before 1.1 keeps its old role text until it compacts
+- a finished worker lands in Needs you like any session that stopped. the chat is not told yet
 
 ## 1.0.1
 

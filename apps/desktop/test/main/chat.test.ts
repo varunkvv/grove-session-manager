@@ -362,6 +362,109 @@ describe("grove chat's host", () => {
       expect(s.host.status(SESSION).routing).toBeUndefined();
     });
 
+    describe("workers", () => {
+      const workerSetup = async (more: Partial<ChatHostOptions> = {}) => {
+        const { createSdkMcpServer } = await import("@anthropic-ai/claude-agent-sdk");
+        const made: Array<{ id: string; agents: string[] }> = [];
+        let chat = SESSION;
+        const s = setup(
+          2,
+          false,
+          undefined,
+          undefined,
+          {},
+          {
+            routingOn: (id) => id === SESSION,
+            workerServer: async (id, agents) => {
+              made.push({ id: id(), agents: Object.keys(agents) });
+              return createSdkMcpServer({ name: "workers", tools: [] });
+            },
+            keepWarmHours: () => 3,
+            ...more,
+          },
+        );
+        return { s, made, setChat: (id: string) => (chat = id), chat: () => chat };
+      };
+      const argvs = (s: Setup) =>
+        s
+          .log()
+          .filter((l) => Array.isArray(l.argv))
+          .map((l) => l.argv as string[]);
+
+      it("are mounted with the agents: the server, its allow, and no agent may start one", async () => {
+        const { s, made } = await workerSetup();
+        await s.host.warm(SESSION, s.where);
+        const init = inits(s)[0] as Init & { sdkMcpServers?: string[] };
+        expect(init.sdkMcpServers).toEqual(["workers"]);
+        expect(argvs(s)[0]).toContain("--allowedTools=mcp__workers");
+        const agents = Object.values(init.agents ?? {});
+        expect(agents).toHaveLength(21);
+        for (const a of agents) expect(a).toMatchObject({ disallowedTools: ["mcp__workers"] });
+        expect(made).toHaveLength(1);
+        expect(made[0]?.agents).toHaveLength(21);
+      });
+
+      it("are not there when routing is off, and come and go with the switch", async () => {
+        const { s, made } = await workerSetup({ routingOn: () => false });
+        await s.host.warm(SESSION, s.where);
+        const init = inits(s)[0] as Init & { sdkMcpServers?: string[] };
+        expect(init.sdkMcpServers).toBeUndefined();
+        expect(init).not.toHaveProperty("agents");
+        expect(argvs(s)[0]?.some((a) => a.startsWith("--allowedTools"))).toBe(false);
+        expect(made).toHaveLength(0);
+        await s.host.setRouting(SESSION, s.where, true);
+        await until(() => !s.host.status(SESSION).live, "claude to close");
+        await s.host.warm(SESSION, s.where);
+        const on = inits(s).at(-1) as Init & { sdkMcpServers?: string[] };
+        expect(on.sdkMcpServers).toEqual(["workers"]);
+        await s.host.setRouting(SESSION, s.where, false);
+        await until(() => !s.host.status(SESSION).live, "claude to close again");
+        await s.host.warm(SESSION, s.where);
+        const off = inits(s).at(-1) as Init & { sdkMcpServers?: string[] };
+        expect(off.sdkMcpServers).toBeUndefined();
+        expect(
+          argvs(s)
+            .at(-1)
+            ?.some((a) => a.startsWith("--allowedTools")),
+        ).toBe(false);
+        expect(made).toHaveLength(1);
+      });
+
+      it("the cache keeper's fork is built from the same options with a fresh server", async () => {
+        // a turn first, with routing off: a routing send carries the role reminder, which the
+        // recording does not know. then on, and a claude started with the workers
+        let routing = false;
+        const { s, made } = await workerSetup({ routingOn: () => routing });
+        await s.host.send(SESSION, s.where, COUNT);
+        await until(() => s.host.text(SESSION).length > 0, "the count");
+        await s.host.interrupt(SESSION);
+        await turnEnded(s);
+        await until(() => s.host.status(SESSION).context, "the context");
+        routing = true;
+        await s.host.setRouting(SESSION, s.where, true);
+        await until(() => !s.host.status(SESSION).live, "claude to close");
+        await s.host.warm(SESSION, s.where);
+        s.host.attach(SESSION, s.window);
+        s.host.detach(SESSION, s.window);
+        s.now.at += KEEP_EVERY_MS + REAP_MS;
+        s.host.reap();
+        await until(() => !s.host.hosts(SESSION), "the reap");
+        await s.host.keep();
+        const fork = argvs(s).at(-1);
+        expect(argvs(s)).toHaveLength(3);
+        expect(fork).toContain("--fork-session");
+        expect(fork).toContain("--allowedTools=mcp__workers");
+        const forkInit = inits(s).at(-1) as Init & { sdkMcpServers?: string[] };
+        expect(forkInit.sdkMcpServers).toEqual(["workers"]);
+        for (const a of Object.values(forkInit.agents ?? {})) {
+          expect(a).toMatchObject({ disallowedTools: ["mcp__workers"] });
+        }
+        expect(forkInit.agents).toEqual(inits(s)[1]?.agents);
+        // one server for the claude, another for the fork
+        expect(made).toHaveLength(2);
+      });
+    });
+
     it("go whole at the start when the switch was on before claude was up", async () => {
       const s = setup(
         2,
