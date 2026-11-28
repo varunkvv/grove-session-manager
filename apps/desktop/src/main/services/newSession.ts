@@ -27,7 +27,10 @@ export function terminalArgs(s: CliSettings, prompt: string): string[] {
   return [...cliFlags(s), ...(prompt ? ["--", prompt] : [])];
 }
 
-/** `claude --bg`: a background session has nothing to do without a prompt, so there always is one */
-export function backgroundArgs(s: CliSettings, prompt: string): string[] {
-  return ["--bg", ...cliFlags(s), "--", prompt];
+/**
+ * `claude --bg`: a background session has nothing to do without a prompt, so there always is one.
+ * `extra` are flags of grove's own, before the `--`
+ */
+export function backgroundArgs(s: CliSettings, prompt: string, extra: string[] = []): string[] {
+  return ["--bg", ...cliFlags(s), ...extra, "--", prompt];
 }

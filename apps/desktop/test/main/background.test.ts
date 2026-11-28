@@ -221,6 +221,28 @@ describe("handing a session to the supervisor", () => {
     expect(seen.length).toBeGreaterThan(0);
   });
 
+  it("a new session: the uuid is the row of the read whose short id was printed", async () => {
+    const dir = sandbox();
+    const fake = writeFakeClaude(dir, ROWS);
+    const { bg } = service({ bin: fake.bin });
+    const res = await bg.dispatch(["--bg", "--", "go"], { cwd: dir });
+    // another background row is in the same read: only the printed id picks the right one
+    expect(res).toMatchObject({
+      ok: true,
+      id: "abcd1234",
+      sessionId: "eeeeeeee-0000-4000-8000-00000000000e",
+    });
+  });
+
+  it("the read says nothing: the short id is all there is", async () => {
+    const dir = sandbox();
+    const fake = writeFakeClaude(dir, []);
+    const { bg } = service({ bin: fake.bin, enabled: () => false });
+    const res = await bg.dispatch(["--bg", "--", "go"], { cwd: dir });
+    expect(res).toMatchObject({ ok: true, id: "abcd1234" });
+    expect(res).not.toHaveProperty("sessionId");
+  });
+
   it("a folder the CLI never trusted comes back as that, not as a failure to show raw", async () => {
     const dir = sandbox();
     const fake = writeFakeClaude(dir, []);

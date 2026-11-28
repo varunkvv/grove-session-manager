@@ -1,6 +1,8 @@
+import type { Combo } from "@grove/core";
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../src/main/errors.ts";
-import { parseStartAgent } from "../../src/main/services/startAgent.ts";
+import type { BackgroundService, Dispatched } from "../../src/main/services/background.ts";
+import { parseStartAgent, startBackground } from "../../src/main/services/startAgent.ts";
 
 describe("the request as the page sent it", () => {
   it("keeps a background session's ask as typed, trimmed", () => {
@@ -72,5 +74,76 @@ describe("the request as the page sent it", () => {
     ]) {
       expect(() => parseStartAgent(raw), JSON.stringify(raw)).toThrow(AppError);
     }
+  });
+});
+
+describe("a background session in a project", () => {
+  const combo: Combo = {
+    name: "chat",
+    root: "/ws/chat",
+    model: "haiku",
+    effort: "low",
+    folders: [],
+  };
+
+  function dispatching(res: Dispatched) {
+    const calls: Array<{ args: readonly string[]; cwd: string }> = [];
+    const background: Pick<BackgroundService, "dispatch"> = {
+      dispatch: async (args, o) => {
+        calls.push({ args, cwd: o.cwd });
+        return res;
+      },
+    };
+    return { background, calls };
+  }
+  const out = { code: 0, stdout: "", stderr: "" };
+
+  it("runs `claude --bg` in the project root with its model and effort, the prompt after --", async () => {
+    const { background, calls } = dispatching({
+      ok: true,
+      id: "d7b6bcc2",
+      sessionId: "uuid-1",
+      out,
+    });
+    const got = await startBackground({ background }, combo, "run the suite");
+    expect(got).toEqual({ shortId: "d7b6bcc2", sessionId: "uuid-1" });
+    expect(calls).toEqual([
+      {
+        args: ["--bg", "--model", "haiku", "--effort", "low", "--", "run the suite"],
+        cwd: "/ws/chat",
+      },
+    ]);
+  });
+
+  it("extra flags go before the prompt, which can still start with a dash", async () => {
+    const { background, calls } = dispatching({ ok: true, out });
+    const got = await startBackground(
+      { background },
+      { ...combo, model: undefined, effort: undefined },
+      "--help",
+      ["--agent", "planner"],
+    );
+    expect(got).toEqual({ shortId: undefined, sessionId: undefined });
+    expect(calls[0]?.args).toEqual(["--bg", "--agent", "planner", "--", "--help"]);
+  });
+
+  it("a folder claude never trusted is the not-trusted error", async () => {
+    const { background } = dispatching({ ok: false, notTrusted: true, out: { ...out, code: 1 } });
+    const err = await startBackground({ background }, combo, "go").catch((e) => e);
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.code).toBe("not-trusted");
+    expect(err.message).toContain("/ws/chat");
+  });
+
+  it("a failed exit says what claude said, the last three lines", async () => {
+    const { background } = dispatching({
+      ok: false,
+      notTrusted: false,
+      out: { code: 1, stdout: "", stderr: "a\nb\nc\nAPI Error" },
+    });
+    const err = await startBackground({ background }, combo, "go").catch((e) => e);
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.code).toBe("claude-failed");
+    expect(err.message).toBe("claude --bg failed: b c API Error");
   });
 });
