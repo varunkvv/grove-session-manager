@@ -1,4 +1,4 @@
-// the workers a routing chat started: background claude sessions, listed per chat, and the three
+// the workers an orchestrating chat started: background claude sessions, listed per chat, and the three
 // tools the chat starts and checks them with. a worker is a normal `claude --bg` session - grove's
 // rows show it and, when it needs the person, Needs you does. nothing here supervises anything.
 import path from "node:path";

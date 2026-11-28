@@ -407,20 +407,20 @@ export interface ChatHostOptions {
   projectsDir?: string;
   /** the cache keeper's setting: hours after a session's last turn its cache is kept. 0 is off */
   keepWarmHours?: () => number | undefined;
-  /** what the person changed in the routing agents, read each time a claude is started */
-  routingAgents?: () => AgentEdits | undefined;
+  /** what the person changed in the orchestrating agents, read each time a claude is started */
+  orchestratingAgents?: () => AgentEdits | undefined;
   /**
-   * the workers server of a routing session, built for each claude that is started: the chat's id
+   * the workers server of an orchestrating session, built for each claude that is started: the chat's id
    * now (a /clear changes it) and the agents it was launched with
    */
   workerServer?: (
     chat: () => string,
     agents: Record<string, AgentDefinition>,
   ) => Promise<McpServerConfig>;
-  /** whether the routing agents were left on for a session, read when the session is first held */
-  routingOn?: (id: string) => boolean;
-  /** writes a session's routing switch down, so it is still on after a restart */
-  saveRouting?: (id: string, on: boolean) => Promise<void>;
+  /** whether the orchestrating agents were left on for a session, read when the session is first held */
+  orchestratingOn?: (id: string) => boolean;
+  /** writes a session's orchestrating switch down, so it is still on after a restart */
+  saveOrchestrating?: (id: string, on: boolean) => Promise<void>;
   /**
    * the keeper's fork ids, each added before its fork starts and never taken out: claude lists a
    * fork's process in its registry while it runs, and the live service reads past these
@@ -482,7 +482,7 @@ export function hostEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * a routing agent may not start workers: that is the orchestrator's call, and its schemas would be
+ * an orchestrating agent may not start workers: that is the orchestrator's call, and its schemas would be
  * in every one of the ~20 agents' prompts. an agent inherits every tool of its parent otherwise
  */
 function withoutWorkers(agents: Record<string, AgentDefinition>): Record<string, AgentDefinition> {
@@ -767,8 +767,8 @@ interface Hosted {
    * as "opus" missed 1.2k of the cache (probe)
    */
   picked?: string;
-  /** the routing agents are on for this session. off unless switched on, and kept across restarts */
-  routing?: boolean;
+  /** the orchestrating agents are on for this session. off unless switched on, and kept across restarts */
+  orchestrating?: boolean;
   /** what the last role reminder said and how many messages ago, so it is not sent on each one */
   reminded?: ReminderState;
   /**
@@ -776,7 +776,7 @@ interface Hosted {
    * must send the same agents, which are part of the cached prefix, whatever was switched or
    * edited since
    */
-  launched?: { routing: boolean; agents?: Options["agents"] };
+  launched?: { orchestrating: boolean; agents?: Options["agents"] };
 }
 
 const emptyStatus = (): ChatStatus => ({
@@ -877,13 +877,13 @@ export class ChatHost {
   private entry(id: string, where?: ChatWhere): Hosted {
     let h = this.hosted.get(id);
     if (!h) {
-      const routing = this.o.routingOn?.(id) === true;
+      const orchestrating = this.o.orchestratingOn?.(id) === true;
       h = {
         id,
         where: where ?? { cwd: "", dirs: [] },
         prompts: new Prompts(),
-        routing,
-        status: { ...emptyStatus(), ...(routing ? { routing } : {}) },
+        orchestrating,
+        status: { ...emptyStatus(), ...(orchestrating ? { orchestrating } : {}) },
         text: "",
         dirty: null,
         waiting: new Map(),
@@ -919,14 +919,14 @@ export class ChatHost {
     return (
       this.hosted.get(id)?.status ?? {
         ...emptyStatus(),
-        ...this.routingSeed(id),
+        ...this.orchestratingSeed(id),
       }
     );
   }
 
-  /** the routing switch a session was left on with, for a session not held yet */
-  private routingSeed(id: string): Pick<ChatStatus, "routing"> {
-    return this.o.routingOn?.(id) ? { routing: true } : {};
+  /** the orchestrating switch a session was left on with, for a session not held yet */
+  private orchestratingSeed(id: string): Pick<ChatStatus, "orchestrating"> {
+    return this.o.orchestratingOn?.(id) ? { orchestrating: true } : {};
   }
 
   text(id: string): string {
@@ -1016,7 +1016,7 @@ export class ChatHost {
         this.pdfPages ??= this.o.env().then((e) => onPath("pdftoppm", e.PATH));
         pages = await this.pdfPages;
       }
-      const reminder = nextReminder(h.reminded, h.routing === true);
+      const reminder = nextReminder(h.reminded, h.orchestrating === true);
       h.reminded = reminder.state;
       const uuid = h.prompts.push(text, placed, pages, reminder.text);
       // what was said along the way belongs to the turn before
@@ -1238,33 +1238,33 @@ export class ChatHost {
    * closes it and the next message resumes it with the new set. a turn under way is let finish,
    * and a claude with commands or Monitors left running is not closed under them: both wait
    */
-  async setRouting(id: string, where: ChatWhere, on: boolean): Promise<void> {
+  async setOrchestrating(id: string, where: ChatWhere, on: boolean): Promise<void> {
     const h = this.entry(id, where);
-    if ((h.routing === true) === on) return;
+    if ((h.orchestrating === true) === on) return;
     // written first: a switch that did not save is not shown as on
-    await this.o.saveRouting?.(h.id, on);
-    h.routing = on;
-    this.set(h, { routing: on });
+    await this.o.saveOrchestrating?.(h.id, on);
+    h.orchestrating = on;
+    this.set(h, { orchestrating: on });
     if (!h.q) return;
     // checked again at each turn's end while something holds it: a queued message would be lost
     // with the process, and a command or Monitor left running would be stopped under the person
     const settle = () => {
       if (!h.q) return;
-      if ((h.routing === true) === (h.launched?.routing === true)) {
+      if ((h.orchestrating === true) === (h.launched?.orchestrating === true)) {
         // switched back before it restarted: nothing to apply
-        this.set(h, { routingPending: false });
+        this.set(h, { orchestratingPending: false });
         return;
       }
       if (h.tasks.tasks.length > 0 || h.status.queued.length > 0) {
-        this.set(h, { routingPending: true });
+        this.set(h, { orchestratingPending: true });
         h.afterTurn.push(settle);
         return;
       }
-      this.set(h, { routingPending: false });
+      this.set(h, { orchestratingPending: false });
       h.q.close();
     };
     if (h.status.running) {
-      this.set(h, { routingPending: true });
+      this.set(h, { orchestratingPending: true });
       h.afterTurn.push(settle);
     } else settle();
   }
@@ -1436,7 +1436,7 @@ export class ChatHost {
     // only here: with grove chat off the sdk is never even loaded
     const { query } = await import("@anthropic-ai/claude-agent-sdk");
     // a fork of a started claude sends what that claude was started with, a start sends the current set
-    const picked = h.routing ? resolveAgents(this.o.routingAgents?.()) : undefined;
+    const picked = h.orchestrating ? resolveAgents(this.o.orchestratingAgents?.()) : undefined;
     const agents = h.launched
       ? h.launched.agents
       : picked && this.o.workerServer
@@ -1463,7 +1463,7 @@ export class ChatHost {
         settingSources: ["user", "project", "local"],
         // claude code's own prompt, as the vs code extension passes it. left out, the sdk sends an
         // empty one and the session runs without claude code's instructions
-        // routing on adds the orchestrator role to it, same launch and same switch as the agents
+        // orchestrating on adds the orchestrator role to it, same launch and same switch as the agents
         systemPrompt: {
           type: "preset",
           preset: "claude_code",
@@ -1483,7 +1483,7 @@ export class ChatHost {
           ...(summaries ? { display: "summarized" as const } : {}),
         },
         includePartialMessages: true,
-        // routing agents put delegated work on a cheaper model. the sdk takes them at launch only
+        // orchestrating agents put delegated work on a cheaper model. the sdk takes them at launch only
         ...(agents ? { agents } : {}),
         // and its workers: a fresh server each time, so a fork never shares one with the live claude.
         // allowed by name, so no card asks before a worker starts: each is a row in grove with its own asks
@@ -1588,7 +1588,7 @@ export class ChatHost {
     try {
       h.launched = undefined;
       const { query, options } = await this.launch(h);
-      h.launched = { routing: h.routing === true, agents: options.agents };
+      h.launched = { orchestrating: h.orchestrating === true, agents: options.agents };
       if (!h.model && h.where.fresh && h.where.model) h.picked = h.where.model;
       q = query({
         prompt: h.prompts,
@@ -1695,7 +1695,7 @@ export class ChatHost {
       live: false,
       starting: false,
       running: false,
-      routingPending: false,
+      orchestratingPending: false,
       since: undefined,
       asks: [],
       tool: undefined,
@@ -1820,10 +1820,14 @@ export class ChatHost {
         this.hosted.delete(from);
         h.id = m.new_conversation_id;
         this.hosted.set(h.id, h);
-        if (h.routing) {
+        if (h.orchestrating) {
           // the switch follows the session to its new id, as the window does
-          this.o.saveRouting?.(from, false).catch((e) => log.warn(`chat ${from}: routing:`, e));
-          this.o.saveRouting?.(h.id, true).catch((e) => log.warn(`chat ${h.id}: routing:`, e));
+          this.o
+            .saveOrchestrating?.(from, false)
+            .catch((e) => log.warn(`chat ${from}: orchestrating:`, e));
+          this.o
+            .saveOrchestrating?.(h.id, true)
+            .catch((e) => log.warn(`chat ${h.id}: orchestrating:`, e));
         }
         this.set(h, { notes: [], rev: h.status.rev + 1 });
         this.o.onReset?.(from, h.id, { ...h.where, fresh: true });

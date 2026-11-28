@@ -842,7 +842,7 @@ const CHAT_OUTCOMES: ReadonlySet<keyof ChatApi> = new Set<keyof ChatApi>([
   "chatSetModel",
   "chatSetEffort",
   "chatSetUltracode",
-  "chatSetRouting",
+  "chatSetOrchestrating",
   "chatStopAgent",
   "chatStopTask",
   "chatAnswer",
@@ -1390,9 +1390,9 @@ function buildChatHandlers(deps: Deps, handlers: Handlers): ChatHandlers {
       await chat.setUltracode(id, await runWhere(id), on);
     },
 
-    async chatSetRouting(id, on) {
+    async chatSetOrchestrating(id, on) {
       if (typeof on !== "boolean") throw new AppError("invalid", "That is not on or off.");
-      await chat.setRouting(id, await runWhere(id), on);
+      await chat.setOrchestrating(id, await runWhere(id), on);
     },
 
     async chatAgents(id) {

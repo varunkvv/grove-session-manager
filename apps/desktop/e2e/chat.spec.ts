@@ -916,9 +916,9 @@ test("the keyboard reaches the model menu's effort and ultracode, not only its r
   await expect(menu.getByTestId("effort-low")).toBeFocused();
   await chat.keyboard.press("Enter");
   await expect(menu.getByTestId("effort-low")).toHaveAttribute("aria-checked", "true");
-  // on to the routing switch, then ultracode: Space turns it on
+  // on to the orchestrating switch, then ultracode: Space turns it on
   for (let i = 0; i < 5; i++) await chat.keyboard.press("Tab");
-  await expect(menu.getByTestId("routing")).toBeFocused();
+  await expect(menu.getByTestId("orchestrating")).toBeFocused();
   await chat.keyboard.press("Tab");
   await expect(menu.getByTestId("ultracode")).toBeFocused();
   await chat.keyboard.press("Space");
@@ -928,22 +928,22 @@ test("the keyboard reaches the model menu's effort and ultracode, not only its r
   await expect(menu).toHaveCount(0);
 });
 
-test("routing agents: the switch restarts claude with them on its own, and the menu comes back", async () => {
+test("orchestrating agents: the switch restarts claude with them on its own, and the menu comes back", async () => {
   const s = seed(true);
   const { app: electron, page } = await launch(s);
   await openRow(page, s.id);
   const chat = await chatWindow(electron, SID);
   await chat.getByTestId("composer").press("Meta+Shift+e");
   const menu = chat.getByTestId("model-menu");
-  await expect(menu.getByTestId("routing")).toBeVisible({ timeout: 15_000 });
-  await expect(menu.getByTestId("routing")).toHaveAttribute("aria-checked", "false");
-  await menu.getByTestId("routing").click();
+  await expect(menu.getByTestId("orchestrating")).toBeVisible({ timeout: 15_000 });
+  await expect(menu.getByTestId("orchestrating")).toHaveAttribute("aria-checked", "false");
+  await menu.getByTestId("orchestrating").click();
   // claude closes and starts again by itself: the menu is not left on "Starting Claude...", and
   // the row is back reading on, with the chip on the model button
-  await expect(menu.getByTestId("routing")).toHaveAttribute("aria-checked", "true", {
+  await expect(menu.getByTestId("orchestrating")).toHaveAttribute("aria-checked", "true", {
     timeout: 20_000,
   });
-  await expect(chat.getByTestId("routing-chip")).toBeVisible();
+  await expect(chat.getByTestId("orchestrating-chip")).toBeVisible();
   await expect(chat.getByTestId("chat-starting")).toHaveCount(0);
 });
 

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { isObject, readJsonGuarded, stringifyLike, writeFileAtomic } from "./fsx.ts";
-import { cleanEdits } from "./routing/agents.ts";
-import type { AgentEdits } from "./routing/types.ts";
+import { cleanEdits } from "./orchestrating/agents.ts";
+import type { AgentEdits } from "./orchestrating/types.ts";
 import { isTextScale, type TextScale } from "./textScale.ts";
 import type { UsageMode } from "./usageLimits.ts";
 
@@ -43,7 +43,7 @@ export interface Settings {
   keepWarmHours?: number;
   /** what the Usage screen shows, as last picked there. absent: the account's own numbers when it is billed by use */
   usageMode?: UsageMode;
-  /** what the person changed in the routing agents grove ships, and the ones they made. see routing/agents.ts */
+  /** what the person changed in the orchestrating agents grove ships, and the ones they made. see orchestrating/agents.ts */
   routingAgents?: AgentEdits;
 }
 

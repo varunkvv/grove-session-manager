@@ -20,7 +20,7 @@ import {
   isValid,
   rowTitle,
   saveDraft,
-} from "../logic/routing.ts";
+} from "../logic/orchestrating.ts";
 import { useStore } from "../state/store.ts";
 import {
   Button,
@@ -42,7 +42,8 @@ import {
 const NONE: AgentEdits = {};
 
 /** the saved map, from the store: the chat window reads it from bootstrap, the main window by push */
-export const useRoutingEdits = (): AgentEdits => useStore((s) => s.settings?.routingAgents) ?? NONE;
+export const useOrchestratingEdits = (): AgentEdits =>
+  useStore((s) => s.settings?.routingAgents) ?? NONE;
 
 /** the map as saved now, not as drawn: two quick changes must both land */
 const latest = (): AgentEdits => useStore.getState().settings?.routingAgents ?? NONE;
@@ -67,7 +68,7 @@ function AgentRowView({
   return (
     <li
       className="-mx-2 flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-raised"
-      data-testid="routing-agent"
+      data-testid="orchestrating-agent"
       data-name={row.name}
       data-enabled={row.enabled}
     >
@@ -91,7 +92,7 @@ function AgentRowView({
           label={row.name}
           checked={row.enabled}
           onChange={onToggle}
-          testId="routing-agent-switch"
+          testId="orchestrating-agent-switch"
         />
       </span>
     </li>
@@ -125,13 +126,13 @@ function ListView({
           options={FILTERS.map((f) => ({
             value: f,
             label: f === "all" ? "All" : f === "on" ? "On" : "Off",
-            testId: `routing-filter-${f}`,
+            testId: `orchestrating-filter-${f}`,
           }))}
           onChange={setFilter}
         />
         <span className="flex-1" />
         {bare && (
-          <Button size="sm" variant="quiet" onClick={onNew} data-testid="routing-new">
+          <Button size="sm" variant="quiet" onClick={onNew} data-testid="orchestrating-new">
             + New
           </Button>
         )}
@@ -193,7 +194,7 @@ function EditView({
   const problem = (k: "name" | "description" | "prompt") =>
     touched.has(k) &&
     errors[k] && (
-      <p className="mt-1 text-sm text-danger" data-testid={`routing-error-${k}`}>
+      <p className="mt-1 text-sm text-danger" data-testid={`orchestrating-error-${k}`}>
         {errors[k]}
       </p>
     );
@@ -209,7 +210,7 @@ function EditView({
   return (
     <>
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line pr-2 pl-2">
-        <IconButton label="Back" onClick={onBack} data-testid="routing-back">
+        <IconButton label="Back" onClick={onBack} data-testid="orchestrating-back">
           <Icon name="chevron" size={12} className="rotate-180" />
         </IconButton>
         <h2 className="min-w-0 flex-1 truncate font-medium text-fg">
@@ -227,7 +228,7 @@ function EditView({
               value={draft.name}
               onChange={(e) => set({ name: e.target.value })}
               onBlur={() => touch("name")}
-              data-testid="routing-name"
+              data-testid="orchestrating-name"
             />
           </Field>
           {problem("name")}
@@ -239,7 +240,7 @@ function EditView({
               value={draft.description}
               onChange={(e) => set({ description: e.target.value })}
               onBlur={() => touch("description")}
-              data-testid="routing-description"
+              data-testid="orchestrating-description"
             />
           </Field>
           {problem("description")}
@@ -253,7 +254,7 @@ function EditView({
               value: m,
               label: m,
               tint: tierTint(m),
-              testId: `routing-model-${m}`,
+              testId: `orchestrating-model-${m}`,
             }))}
             onChange={(model) => set({ model })}
           />
@@ -266,7 +267,7 @@ function EditView({
             options={AGENT_EFFORTS.map((e) => ({
               value: e,
               label: EFFORT_WORD[e] ?? e,
-              testId: `routing-effort-${e}`,
+              testId: `orchestrating-effort-${e}`,
             }))}
             onChange={(effort) => set({ effort })}
           />
@@ -279,14 +280,17 @@ function EditView({
               value={draft.prompt}
               onChange={(e) => set({ prompt: e.target.value })}
               onBlur={() => touch("prompt")}
-              data-testid="routing-prompt"
+              data-testid="orchestrating-prompt"
             />
           </Field>
           {problem("prompt")}
         </div>
       </div>
       {error && (
-        <p className="shrink-0 px-4 pb-2 text-sm text-danger" data-testid="routing-save-error">
+        <p
+          className="shrink-0 px-4 pb-2 text-sm text-danger"
+          data-testid="orchestrating-save-error"
+        >
           {error}
         </p>
       )}
@@ -295,7 +299,7 @@ function EditView({
           variant="primary"
           disabled={!canSave}
           onClick={() => void run(saveDraft(latest(), draft))}
-          data-testid="routing-save"
+          data-testid="orchestrating-save"
         >
           Save
         </Button>
@@ -308,7 +312,7 @@ function EditView({
             variant="quiet"
             disabled={busy}
             onClick={() => void run(resetAgent(latest(), row.name))}
-            data-testid="routing-reset"
+            data-testid="orchestrating-reset"
           >
             Reset to default
           </Button>
@@ -323,7 +327,7 @@ function EditView({
                 className="text-danger"
                 disabled={busy}
                 onClick={() => void run(resetAgent(latest(), row.name))}
-                data-testid="routing-delete-yes"
+                data-testid="orchestrating-delete-yes"
               >
                 Yes
               </Button>
@@ -335,7 +339,7 @@ function EditView({
             <Button
               variant="quiet"
               onClick={() => setConfirming(true)}
-              data-testid="routing-delete"
+              data-testid="orchestrating-delete"
             >
               Delete
             </Button>
@@ -348,7 +352,7 @@ function EditView({
 type Show = { kind: "list" } | { kind: "edit"; name?: string };
 
 /**
- * the routing agents: the list, and one agent's edit view over it. `bare` is in a dialog, which
+ * the orchestrating agents: the list, and one agent's edit view over it. `bare` is in a dialog, which
  * has its own title and close
  */
 function AgentsPanel({
@@ -360,7 +364,7 @@ function AgentsPanel({
   onClose?: () => void;
   onEditing?: (editing: boolean) => void;
 }) {
-  const edits = useRoutingEdits();
+  const edits = useOrchestratingEdits();
   const [show, setShow] = useState<Show>({ kind: "list" });
   const editing = show.kind === "edit";
   useEffect(() => onEditing?.(editing), [editing, onEditing]);
@@ -384,11 +388,11 @@ function AgentsPanel({
             size="sm"
             variant="quiet"
             onClick={() => setShow({ kind: "edit" })}
-            data-testid="routing-new"
+            data-testid="orchestrating-new"
           >
             + New
           </Button>
-          <IconButton label="Close" onClick={() => onClose?.()} data-testid="routing-close">
+          <IconButton label="Close" onClick={() => onClose?.()} data-testid="orchestrating-close">
             <Icon name="x" size={12} />
           </IconButton>
         </div>
@@ -404,14 +408,14 @@ function AgentsPanel({
 }
 
 /** the chat window's agents pane: the shell of the Outputs pane, wider while one is edited */
-export function RoutingPane({ onClose }: { onClose: () => void }) {
+export function OrchestratingPane({ onClose }: { onClose: () => void }) {
   const [wide, setWide] = useState(false);
   return (
     // the editor asks for more room than a list: the width he dragged to still counts, as a floor
     <SidePane storageKey="grove.width.pane" fallback="320px" atLeast={wide ? 384 : undefined}>
       <section
         className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-line bg-chrome"
-        data-testid="routing-pane"
+        data-testid="orchestrating-pane"
       >
         <AgentsPanel onClose={onClose} onEditing={setWide} />
       </section>
@@ -420,16 +424,16 @@ export function RoutingPane({ onClose }: { onClose: () => void }) {
 }
 
 /** the main window has no pane beside a conversation: the same panel, in a dialog */
-export function RoutingDialog() {
-  const open = useStore((s) => s.dialog?.kind === "routing");
+export function OrchestratingDialog() {
+  const open = useStore((s) => s.dialog?.kind === "orchestrating");
   const set = useStore((s) => s.set);
   return (
     <Modal
       open={open}
       onClose={() => set({ dialog: null })}
-      title="Routing agents"
+      title="Orchestrating agents"
       width={460}
-      testId="routing-dialog"
+      testId="orchestrating-dialog"
     >
       <div className="-mx-5 flex h-[60vh] flex-col">
         <AgentsPanel bare />

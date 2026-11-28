@@ -1,5 +1,5 @@
 /**
- * appended to claude code's own prompt while routing is on, never when it is off. it names no
+ * appended to claude code's own prompt while orchestrating is on, never when it is off. it names no
  * agent: people edit the set, so the session picks from the list it was given, by description.
  */
 export const ORCHESTRATOR_ROLE = `# Your role
@@ -12,11 +12,11 @@ Do the work yourself only when no listed agent fits.
 
 Use start_worker for long, independent work that should be reviewed on its own, in a session the user can open. Use the Agent tool for everything else.`;
 
-/** a routing session is reminded of its role every this many messages, and on the first after a start */
+/** an orchestrating session is reminded of its role every this many messages, and on the first after a start */
 export const ROLE_REMINDER_EVERY = 8;
 
 export interface ReminderState {
-  /** what the last reminder said: the role (on) or that routing went off */
+  /** what the last reminder said: the role (on) or that orchestrating went off */
   on: boolean;
   /** messages sent since it */
   since: number;
@@ -32,15 +32,15 @@ const wrap = (t: string) => `<system-reminder>\n${t}\n</system-reminder>`;
  */
 export function nextReminder(
   prev: ReminderState | undefined,
-  routing: boolean,
+  orchestrating: boolean,
 ): { text?: string; state: ReminderState | undefined } {
-  if (routing) {
+  if (orchestrating) {
     if (prev?.on && prev.since + 1 < ROLE_REMINDER_EVERY) {
       return { state: { on: true, since: prev.since + 1 } };
     }
     return {
       text: wrap(
-        `Routing is on for this session. ${ORCHESTRATOR_ROLE.split("\n\n").slice(1).join("\n\n")}`,
+        `Orchestrating is on for this session. ${ORCHESTRATOR_ROLE.split("\n\n").slice(1).join("\n\n")}`,
       ),
       state: { on: true, since: 0 },
     };
@@ -48,7 +48,7 @@ export function nextReminder(
   if (prev?.on) {
     return {
       text: wrap(
-        "Routing is now off for this session. You are no longer the orchestrator and no routing agents are listed: do the work yourself, and ignore any earlier instruction to hand work to agents.",
+        "Orchestrating is now off for this session. You are no longer the orchestrator and no orchestrating agents are listed: do the work yourself, and ignore any earlier instruction to hand work to agents.",
       ),
       state: { on: false, since: 0 },
     };

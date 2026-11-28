@@ -10,7 +10,7 @@ import {
   isDirty,
   isValid,
   saveDraft,
-} from "../../src/renderer/logic/routing.ts";
+} from "../../src/renderer/logic/orchestrating.ts";
 
 const shipped = Object.keys(DEFAULT_AGENTS);
 const first = shipped[0] as string;

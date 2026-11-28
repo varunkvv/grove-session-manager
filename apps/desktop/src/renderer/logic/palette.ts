@@ -144,9 +144,9 @@ function commands(ctx: PaletteContext): PaletteItem[] {
   }
   items.push(
     {
-      id: "routing",
+      id: "orchestrating-agents",
       section: "App",
-      label: "Routing agents…",
+      label: "Orchestrating agents…",
       keywords: "subagents cheaper models haiku sonnet opus cost",
     },
     {

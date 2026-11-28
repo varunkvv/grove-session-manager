@@ -4,7 +4,7 @@ import { AppError } from "../errors.ts";
 import { log } from "../log.ts";
 
 /**
- * which chat sessions have the routing agents on. a choice the person made for that session, so
+ * which chat sessions have the orchestrating agents on. a choice the person made for that session, so
  * it lives beside reviewed.json and combos.json, not in `.grove/`, and it outlives the app: a
  * session that was on is on again when it is next opened. off is no entry.
  *
@@ -12,7 +12,7 @@ import { log } from "../log.ts";
  * { "<session id>": { "at": 1758600000000 } }
  * ```
  */
-export class RoutingSwitches {
+export class OrchestratingSwitches {
   private readonly file: string;
   private on: ReadonlySet<string> = new Set();
 

@@ -1,4 +1,4 @@
-/** the tiers a routing agent can pin. 'inherit' is left out: an agent that follows the parent routes nothing */
+/** the tiers an orchestrating agent can pin. 'inherit' is left out: an agent that follows the parent routes nothing */
 export const AGENT_MODELS = ["haiku", "sonnet", "opus"] as const;
 export type AgentModel = (typeof AGENT_MODELS)[number];
 
@@ -7,7 +7,7 @@ export const AGENT_EFFORTS = ["medium", "high", "xhigh", "max"] as const;
 export type AgentEffort = (typeof AGENT_EFFORTS)[number];
 
 /** what the sdk's `agents` option takes for one agent, without the fields grove never sets */
-export interface RoutingAgent {
+export interface OrchestratingAgent {
   description: string;
   model: AgentModel;
   effort: AgentEffort;
@@ -19,11 +19,11 @@ export interface RoutingAgent {
  * release can still improve the fields they left alone. for an agent of their own it is the whole
  * definition. `enabled` absent is on.
  */
-export type AgentEdit = Partial<RoutingAgent> & { enabled?: boolean };
+export type AgentEdit = Partial<OrchestratingAgent> & { enabled?: boolean };
 export type AgentEdits = Record<string, AgentEdit>;
 
 /** one row of the editor: the default and the edit, merged */
-export interface AgentRow extends RoutingAgent {
+export interface AgentRow extends OrchestratingAgent {
   name: string;
   /** theirs, not one grove ships */
   custom: boolean;

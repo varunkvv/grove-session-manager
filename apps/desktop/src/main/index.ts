@@ -39,6 +39,7 @@ import { claudeStateFile, LimitsService } from "./services/limits.ts";
 import { LiveService } from "./services/live.ts";
 import { LoginEnv } from "./services/loginEnv.ts";
 import { Notifier, toldTurn } from "./services/notify.ts";
+import { OrchestratingSwitches } from "./services/orchestratingSwitches.ts";
 import { loadOutputRules, prWants } from "./services/outputs.ts";
 import { OutputTitles } from "./services/outputTitles.ts";
 import { ProjectsService } from "./services/projects.ts";
@@ -47,7 +48,6 @@ import { RecapService, Slots } from "./services/recaps.ts";
 import { resolveClaudeBin } from "./services/resumeScript.ts";
 import { Reveals } from "./services/reveal.ts";
 import { ReviewedService } from "./services/reviewed.ts";
-import { RoutingSwitches } from "./services/routingSwitches.ts";
 import { SessionService } from "./services/sessions.ts";
 import { startBackground } from "./services/startAgent.ts";
 import { TitleService } from "./services/titles.ts";
@@ -387,8 +387,8 @@ async function start(): Promise<void> {
   void sweepUploads(uploads, projectsDir)
     .then((gone) => gone.length && log.info(`removed the uploads of ${gone.length} gone sessions`))
     .catch((e) => log.warn("uploads sweep:", e));
-  const routingSwitches = new RoutingSwitches(appEnv.appRoot);
-  await routingSwitches.load();
+  const orchestratingSwitches = new OrchestratingSwitches(appEnv.appRoot);
+  await orchestratingSwitches.load();
   const workerList = new WorkerList(appEnv.appRoot);
   await workerList.load();
   const chat = new ChatHost({
@@ -408,11 +408,11 @@ async function start(): Promise<void> {
     // the cache keeper reads it each tick: a change in Settings counts from the next one
     keepWarmHours: () => settings.keepWarmHours,
     // read at each start: an edit counts from the next claude a session starts
-    routingAgents: () => settings.routingAgents,
+    orchestratingAgents: () => settings.routingAgents,
     // a session's switch outlives the app: routing.json, beside reviewed.json
-    routingOn: (id) => routingSwitches.has(id),
-    saveRouting: (id, on) => routingSwitches.set(id, on),
-    // a routing chat starts background sessions in a project and checks on them
+    orchestratingOn: (id) => orchestratingSwitches.has(id),
+    saveOrchestrating: (id, on) => orchestratingSwitches.set(id, on),
+    // an orchestrating chat starts background sessions in a project and checks on them
     workerServer: (chat, agents) =>
       workerServer({
         chat,

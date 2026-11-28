@@ -13,7 +13,7 @@ describe("the worker line", () => {
 });
 
 describe("nextReminder", () => {
-  it("reminds on the first message of a routing session, then every nth", () => {
+  it("reminds on the first message of an orchestrating session, then every nth", () => {
     let state = undefined as ReturnType<typeof nextReminder>["state"];
     const sent: boolean[] = [];
     for (let i = 0; i < ROLE_REMINDER_EVERY * 2 + 1; i++) {
@@ -27,17 +27,17 @@ describe("nextReminder", () => {
     expect(sent[1]).toBe(false);
   });
 
-  it("says once that routing went off, and nothing for a session that never had it", () => {
+  it("says once that orchestrating went off, and nothing for a session that never had it", () => {
     const on = nextReminder(undefined, true).state;
     const off = nextReminder(on, false);
-    expect(off.text).toContain("Routing is now off");
+    expect(off.text).toContain("Orchestrating is now off");
     expect(nextReminder(off.state, false).text).toBeUndefined();
     expect(nextReminder(undefined, false).text).toBeUndefined();
   });
 
   it("reminds again when it is switched back on", () => {
     const off = nextReminder(nextReminder(undefined, true).state, false).state;
-    expect(nextReminder(off, true).text).toContain("Routing is on");
+    expect(nextReminder(off, true).text).toContain("Orchestrating is on");
   });
 
   it("is hidden from what the window shows", () => {
