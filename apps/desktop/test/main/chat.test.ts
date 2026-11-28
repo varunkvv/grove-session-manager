@@ -404,13 +404,19 @@ describe("grove chat's host", () => {
         expect(made[0]?.agents).toHaveLength(21);
       });
 
+      /** neither an allow nor an mcp config of any kind on the claude's command line */
+      const noWorkers = (argv?: string[]) =>
+        argv !== undefined &&
+        !argv.some((a) => a.startsWith("--allowedTools") || a.startsWith("--mcp-config"));
+
       it("are not there when routing is off, and come and go with the switch", async () => {
         const { s, made } = await workerSetup({ routingOn: () => false });
         await s.host.warm(SESSION, s.where);
         const init = inits(s)[0] as Init & { sdkMcpServers?: string[] };
         expect(init.sdkMcpServers).toBeUndefined();
         expect(init).not.toHaveProperty("agents");
-        expect(argvs(s)[0]?.some((a) => a.startsWith("--allowedTools"))).toBe(false);
+        // routing off: no mcpServers and no allowedTools in the launch options at all
+        expect(noWorkers(argvs(s)[0])).toBe(true);
         expect(made).toHaveLength(0);
         await s.host.setRouting(SESSION, s.where, true);
         await until(() => !s.host.status(SESSION).live, "claude to close");
@@ -422,11 +428,7 @@ describe("grove chat's host", () => {
         await s.host.warm(SESSION, s.where);
         const off = inits(s).at(-1) as Init & { sdkMcpServers?: string[] };
         expect(off.sdkMcpServers).toBeUndefined();
-        expect(
-          argvs(s)
-            .at(-1)
-            ?.some((a) => a.startsWith("--allowedTools")),
-        ).toBe(false);
+        expect(noWorkers(argvs(s).at(-1))).toBe(true);
         expect(made).toHaveLength(1);
       });
 

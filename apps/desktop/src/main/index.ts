@@ -424,7 +424,7 @@ async function start(): Promise<void> {
         live: () => live.list(),
         lastMessage: async (sessionId) => {
           const row = sessions.byId(sessionId)[0];
-          return row && lastMessageOf(row.key);
+          return row ? lastMessageOf(row.key) : null;
         },
         workers: workerList,
       }),

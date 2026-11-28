@@ -4,6 +4,8 @@ import path from "node:path";
 import type { BackgroundEntry, Combo, LiveStatus } from "@grove/core";
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../src/main/errors.ts";
+import type { BackgroundService } from "../../src/main/services/background.ts";
+import { startBackground } from "../../src/main/services/startAgent.ts";
 import {
   LAST_MESSAGE_MAX,
   type Worker,
@@ -84,6 +86,9 @@ function setup(o: Partial<WorkerDeps> = {}) {
   };
 }
 
+/** a half of a surrogate pair with no other half beside it */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
 const text = (r: { content: Array<{ text: string }> }) => r.content[0]?.text ?? "";
 
 describe("the worker list", () => {
@@ -125,8 +130,39 @@ describe("the worker list", () => {
     const dir = tmp();
     writeFileSync(path.join(dir, "blocked"), "");
     const list = new WorkerList(path.join(dir, "blocked"));
-    await list.add("w", worker());
+    expect(await list.add("w", worker())).toBe(false);
     expect(list.of(CHAT)).toHaveLength(1);
+  });
+
+  it("parallel adds and a move are saved one after another: a reload sees every one", async () => {
+    const dir = tmp();
+    const list = new WorkerList(dir);
+    const adds = Array.from({ length: 25 }, (_, n) => list.add(`w${n}`, worker({ at: n })));
+    const moved = list.move(CHAT, "chat-new");
+    expect(await Promise.all(adds)).toEqual(adds.map(() => true));
+    await moved;
+    const again = new WorkerList(dir);
+    await again.load();
+    // the file is the list as it ended: none dropped, the move applied to what it saw
+    const ids = (l: WorkerList) =>
+      [...l.of(CHAT), ...l.of("chat-new")].map(([id, w]) => `${id}:${w.chat}`).sort();
+    expect(ids(again)).toHaveLength(25);
+    expect(ids(again)).toEqual(ids(list));
+  });
+
+  it("a file that is not JSON, or not an object, is never written over", async () => {
+    for (const bytes of ["{ not json", "[1, 2]", "4", ""]) {
+      const dir = tmp();
+      const file = path.join(dir, "workers.json");
+      writeFileSync(file, bytes);
+      const list = new WorkerList(dir);
+      await list.load();
+      expect(await list.add("w", worker())).toBe(false);
+      await list.move(CHAT, "chat-new");
+      expect(readFileSync(file, "utf8")).toBe(bytes);
+      // still in the list for this run
+      expect(list.of("chat-new")).toHaveLength(1);
+    }
   });
 });
 
@@ -222,6 +258,57 @@ describe("start_worker", () => {
     expect(miss.isError).toBe(true);
     expect(text(miss)).toContain("agents: reviewer");
     expect(t.started).toHaveLength(1);
+  });
+
+  it("an agent's name is a key of the agents, not of Object: constructor starts nothing", async () => {
+    const t = setup();
+    for (const agent of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      const r = await t.tools.start_worker({ brief: "go", agent });
+      expect(r.isError, agent).toBe(true);
+      expect(text(r)).toContain(`no agent called "${agent}"`);
+    }
+    expect(t.started).toEqual([]);
+  });
+
+  it("with an agent the project's model and effort are not sent, without one they are", async () => {
+    const calls: string[][] = [];
+    const background: Pick<BackgroundService, "dispatch"> = {
+      dispatch: async (args) => {
+        calls.push([...args]);
+        return { ok: true, id: SHORT, sessionId: UUID, out: { code: 0, stdout: "", stderr: "" } };
+      },
+    };
+    const t = setup({
+      combos: () => [combo("kirby", { model: "opus", effort: "max" })],
+      start: (c, brief, extra) => startBackground({ background }, c, brief, extra),
+    });
+    await t.tools.start_worker({ brief: "plain" });
+    await t.tools.start_worker({ brief: "routed", agent: "reviewer" });
+    expect(calls[0]).toEqual(["--bg", "--model", "opus", "--effort", "max", "--", "plain"]);
+    const routed = calls[1] ?? [];
+    expect(routed).not.toContain("--model");
+    expect(routed).not.toContain("--effort");
+    expect(routed.slice(0, 2)).toEqual(["--bg", "--agents"]);
+    expect(routed.slice(-4)).toEqual(["--agent", "reviewer", "--", "routed"]);
+    // its own tier is in the json
+    expect(JSON.parse(routed[2] ?? "{}").reviewer).toMatchObject({ model: "opus", effort: "high" });
+  });
+
+  it("a worker list that cannot be saved does not stop the worker, and the result says so", async () => {
+    const dir = tmp();
+    const file = path.join(dir, "workers.json");
+    writeFileSync(file, "{ broken");
+    const workers = new WorkerList(dir);
+    await workers.load();
+    const t = setup({ workers });
+    const r = await t.tools.start_worker({ brief: "go" });
+    expect(r.isError).toBeUndefined();
+    expect(t.started).toHaveLength(1);
+    expect(text(r)).toContain(`started worker ${UUID}`);
+    expect(text(r)).toContain("worker list could not be saved");
+    expect(readFileSync(file, "utf8")).toBe("{ broken");
+    // this run still knows it
+    expect(text(await t.tools.list_workers())).toContain(SHORT);
   });
 
   it("a folder claude never trusted says what the user does, not a button a chat lacks", async () => {
@@ -328,21 +415,45 @@ describe("worker_status", () => {
     expect(r.length).toBeLessThan(LAST_MESSAGE_MAX + 200);
   });
 
-  it("done with nothing to read says so, and so does a transcript that throws", async () => {
+  it("done with a turn that ended on no message says so", async () => {
     const t = setup();
     await t.workers.add(UUID, worker());
     t.setEntries([entry({ state: "done" })]);
     expect(text(await t.tools.worker_status({ session_id: SHORT }))).toContain("no final message");
-    const boom = setup({
-      lastMessage: async () => {
+  });
+
+  it("no transcript to read yet is not 'no final message': it says to ask again", async () => {
+    for (const lastMessage of [
+      async () => null,
+      async () => {
         throw new Error("gone");
       },
-    });
-    await boom.workers.add(UUID, worker());
-    boom.setEntries([entry({ state: "done" })]);
-    expect(text(await boom.tools.worker_status({ session_id: SHORT }))).toContain(
-      "no final message",
-    );
+    ]) {
+      const t = setup({ lastMessage });
+      await t.workers.add(UUID, worker());
+      t.setEntries([entry({ state: "done" })]);
+      const r = text(await t.tools.worker_status({ session_id: SHORT }));
+      expect(r).toContain("transcript is not readable yet");
+      expect(r).toContain("ask again");
+      expect(r).not.toContain("no final message");
+    }
+  });
+
+  it("a long message cut inside a surrogate pair drops the half, never keeps it", async () => {
+    const t = setup();
+    await t.workers.add(UUID, worker());
+    t.setEntries([entry({ state: "done" })]);
+    // the cut falls between the emoji's two halves
+    t.setLast(`😀${"x".repeat(LAST_MESSAGE_MAX - 1)}`);
+    const r = text(await t.tools.worker_status({ session_id: SHORT }));
+    expect(r).not.toMatch(LONE_SURROGATE);
+    expect(r).not.toContain("😀");
+    expect(r.endsWith("x".repeat(LAST_MESSAGE_MAX - 1))).toBe(true);
+    // a cut that lands on a whole character keeps it
+    t.setLast(`y${"x".repeat(LAST_MESSAGE_MAX)}😀`);
+    const whole = text(await t.tools.worker_status({ session_id: SHORT }));
+    expect(whole).not.toMatch(LONE_SURROGATE);
+    expect(whole.endsWith("😀")).toBe(true);
   });
 
   it("failed and stopped say so, with no message", async () => {

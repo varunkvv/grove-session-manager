@@ -27,6 +27,8 @@ export const WORKERS_SERVER = "workers";
 export const LAST_MESSAGE_MAX = 8000;
 
 const BRIEF_LINE_MAX = 100;
+/** a brief is typed text. past this it was pasted by mistake */
+const BRIEF_MAX = 50_000;
 
 export interface Worker {
   /** the chat that started it */
@@ -51,6 +53,10 @@ export interface Worker {
 export class WorkerList {
   private readonly file: string;
   private workers = new Map<string, Worker>();
+  /** a file that is not JSON, or not an object, is someone's: never written over, as setMarks does */
+  private unreadable = false;
+  /** saves run one after another: a rename that finishes late must not undo a newer one */
+  private writing: Promise<unknown> = Promise.resolve();
 
   constructor(appRoot: string) {
     this.file = path.join(appRoot, "workers.json");
@@ -59,6 +65,10 @@ export class WorkerList {
   async load(): Promise<void> {
     const read = await readJsonGuarded(this.file);
     if (read.status === "invalid") log.warn("workers.json:", read.message);
+    if (read.status === "invalid" || (read.status === "ok" && !isObject(read.value))) {
+      this.unreadable = true;
+      return;
+    }
     if (read.status !== "ok" || !isObject(read.value)) return;
     for (const [id, v] of Object.entries(read.value)) {
       if (!isObject(v) || typeof v.chat !== "string" || typeof v.project !== "string") continue;
@@ -77,9 +87,10 @@ export class WorkerList {
     return [...this.workers].filter(([, w]) => w.chat === chat).sort((a, b) => a[1].at - b[1].at);
   }
 
-  async add(id: string, worker: Worker): Promise<void> {
+  /** false when it could not be written down. it is in the list for this run either way */
+  async add(id: string, worker: Worker): Promise<boolean> {
     this.workers.set(id, worker);
-    await this.save();
+    return this.save();
   }
 
   /** /clear: the chat goes on under a new id, and its workers with it */
@@ -91,15 +102,23 @@ export class WorkerList {
   }
 
   /** a worker that is not written down is still running: this never throws */
-  private async save(): Promise<void> {
-    try {
-      await writeFileAtomic(
-        this.file,
-        `${JSON.stringify(Object.fromEntries(this.workers), null, 2)}\n`,
-      );
-    } catch (e) {
-      log.warn("workers.json:", e);
-    }
+  private save(): Promise<boolean> {
+    const run = this.writing.then(async () => {
+      if (this.unreadable) return false;
+      try {
+        // what the list is when its turn comes, so the last save always holds everything
+        await writeFileAtomic(
+          this.file,
+          `${JSON.stringify(Object.fromEntries(this.workers), null, 2)}\n`,
+        );
+        return true;
+      } catch (e) {
+        log.warn("workers.json:", e);
+        return false;
+      }
+    });
+    this.writing = run;
+    return run;
   }
 }
 
@@ -119,8 +138,11 @@ export interface WorkerDeps {
   /** `claude agents`, read now. null: not known */
   read: () => Promise<ReadonlyMap<string, BackgroundEntry> | null>;
   live: () => ReadonlyMap<string, LiveStatus>;
-  /** what a session's last turn ended on, from its transcript. undefined: nothing to read yet */
-  lastMessage: (sessionId: string) => Promise<string | undefined>;
+  /**
+   * what a session's last turn ended on, from its transcript. undefined: it ended on no message.
+   * null: there is no transcript to read yet (not indexed, or gone)
+   */
+  lastMessage: (sessionId: string) => Promise<string | undefined | null>;
   workers: WorkerList;
 }
 
@@ -161,6 +183,15 @@ const say = (text: string): ToolResult => ({ content: [{ type: "text", text }] }
 const fail = (text: string): ToolResult => ({ ...say(text), isError: true });
 
 const names = (list: readonly string[]) => (list.length > 0 ? list.join(", ") : "none");
+
+/** the end of a long message, from a whole character: a cut inside a surrogate pair is garbage */
+function tail(text: string): string {
+  if (text.length <= LAST_MESSAGE_MAX) return text;
+  let cut = text.slice(-LAST_MESSAGE_MAX);
+  const first = cut.charCodeAt(0);
+  if (first >= 0xdc00 && first <= 0xdfff) cut = cut.slice(1);
+  return `…${cut}`;
+}
 
 /** the handlers of the three tools, as plain functions: the server only gives them a schema */
 export function workerTools(deps: WorkerDeps) {
@@ -206,7 +237,8 @@ export function workerTools(deps: WorkerDeps) {
       if (!combo) return fail(`no project called "${given}". projects: ${names(projectNames())}.`);
       const extra: string[] = [];
       if (args.agent) {
-        const a = deps.agents[args.agent];
+        // a model's string, not a key of ours: "constructor" is not an agent
+        const a = Object.hasOwn(deps.agents, args.agent) ? deps.agents[args.agent] : undefined;
         if (!a) {
           return fail(
             `no agent called "${args.agent}". agents: ${names(Object.keys(deps.agents))}.`,
@@ -222,7 +254,12 @@ export function workerTools(deps: WorkerDeps) {
       }
       let started: { shortId?: string; sessionId?: string };
       try {
-        started = await deps.start(combo, brief, extra);
+        // an agent brings its own tier: the project's model and effort would override it
+        started = await deps.start(
+          args.agent ? { ...combo, model: undefined, effort: undefined } : combo,
+          brief,
+          extra,
+        );
       } catch (e) {
         // the app's own line points at a Terminal button a chat does not have
         if (e instanceof AppError && e.code === "not-trusted") {
@@ -238,7 +275,7 @@ export function workerTools(deps: WorkerDeps) {
           `started in ${combo.name}, but claude did not say which session it is. it is in the project's rows in grove.`,
         );
       }
-      await deps.workers.add(id, {
+      const saved = await deps.workers.add(id, {
         chat: deps.chat(),
         project: combo.name,
         ...(started.shortId ? { shortId: started.shortId } : {}),
@@ -246,7 +283,7 @@ export function workerTools(deps: WorkerDeps) {
         at: Date.now(),
       });
       return say(
-        `started worker ${id} in ${combo.name}. it runs in the project's own permission mode and is a row in grove. call worker_status with that id to check it.`,
+        `started worker ${id} in ${combo.name}. it runs in the project's own permission mode and is a row in grove. call worker_status with that id to check it.${saved ? "" : " the worker list could not be saved, so list_workers will not show it after grove restarts."}`,
       );
     },
 
@@ -267,10 +304,13 @@ export function workerTools(deps: WorkerDeps) {
         );
       }
       if (status !== "done") return say(head);
-      const last = (await deps.lastMessage(sessionId).catch(() => undefined))?.trim();
+      const said = await deps.lastMessage(sessionId).catch(() => null);
+      if (said === null) {
+        return say(`${head}. its transcript is not readable yet. ask again in a moment.`);
+      }
+      const last = said?.trim();
       if (!last) return say(`${head}. it left no final message.`);
-      const cut = last.length > LAST_MESSAGE_MAX ? `…${last.slice(-LAST_MESSAGE_MAX)}` : last;
-      return say(`${head}. its last message:\n\n${cut}`);
+      return say(`${head}. its last message:\n\n${tail(last)}`);
     },
 
     async list_workers(): Promise<ToolResult> {
@@ -309,6 +349,7 @@ export async function workerServer(deps: WorkerDeps): Promise<McpSdkServerConfig
           brief: z
             .string()
             .min(1)
+            .max(BRIEF_MAX)
             .describe(
               "What the worker should do, complete in itself: it sees nothing of this chat.",
             ),
