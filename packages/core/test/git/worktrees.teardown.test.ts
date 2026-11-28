@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import { migrateReferences } from "../../src/combos/migrateReferences.ts";
+import { combosFilePath, loadCombos } from "../../src/combos/store.ts";
 import {
   clearGitLog,
   ensureWorktrees,
@@ -383,8 +385,8 @@ describe("removing only the picked task worktrees", () => {
   const base = makeSandbox("grove-wt-picked-");
   const api = path.join(base, "src", "api");
   const root = path.join(base, "ws", "delta");
-  // a working copy of the combo, and a reference that sits inside worktrees/
-  const sitting = path.join(root, "worktrees", "lib");
+  // a working copy of the combo, and a reference that is itself a worktree sitting in worktrees/
+  const sitting = path.join(root, "worktrees", "api-ref");
   const combo = makeCombo(root, [
     worktree(api, { kind: "new", name: "legacy" }),
     reference(sitting),
@@ -396,7 +398,7 @@ describe("removing only the picked task worktrees", () => {
 
   beforeAll(async () => {
     await makeRepo(api);
-    await makeRepo(sitting);
+    await git(api, "worktree", "add", sitting, "-b", "task/ref");
     await ensureWorktrees(combo);
     await git(api, "worktree", "add", merged, "-b", "task/merged");
     await git(api, "worktree", "add", dirty, "-b", "task/dirty");
@@ -405,7 +407,7 @@ describe("removing only the picked task worktrees", () => {
     writeFileSync(path.join(dirty, "wip.txt"), "unsaved\n");
   });
 
-  it("lists neither the working copy nor the reference clone, even one inside worktrees/", async () => {
+  it("lists neither the working copy nor a reference, even one that is a worktree inside worktrees/", async () => {
     const { folders } = await taskWorktrees(combo);
     expect(folders.map((f) => f.as).sort()).toEqual([
       "worktrees/api-dirty",
@@ -452,5 +454,49 @@ describe("removing only the picked task worktrees", () => {
     expect(gitLog.every((args) => !args.includes("--force") && !args.includes("-f"))).toBe(true);
     expect(readFileSync(path.join(dirty, "wip.txt"), "utf8")).toBe("unsaved\n");
     expect(existsSync(locked)).toBe(true);
+  });
+});
+
+describe("a working copy migrate-references moved into worktrees/", () => {
+  const base = makeSandbox("grove-wt-migrated-");
+  const app = path.join(base, "app");
+  const api = path.join(base, "src", "api");
+  const root = path.join(app, "task");
+  const moved = path.join(root, "worktrees", "api");
+
+  beforeAll(async () => {
+    await makeRepo(api);
+    mkdirSync(root, { recursive: true });
+    const legacy = makeCombo(root, [worktree(api, { kind: "new", name: "feat" })]);
+    await ensureWorktrees(legacy);
+    writeFileSync(
+      combosFilePath(app),
+      JSON.stringify({ combos: [{ name: "task", root, folders: legacy.folders }] }),
+    );
+    await migrateReferences(app, (await loadCombos(app)).combos, { apply: true });
+  });
+
+  // the folder is now a reference to the clone, so nothing of the combo is at the moved path:
+  // it is a task worktree like any other, which is how delete already treats it. the same rules
+  // decide it, and the clone itself is never listed
+  it("is listed as a task worktree, and the reference clone is not", async () => {
+    const [combo] = (await loadCombos(app)).combos;
+    expect(combo?.folders).toEqual([{ path: api, mode: "reference" }]);
+    const { folders } = await taskWorktrees(combo!);
+    expect(folders.map((f) => f.as)).toEqual(["worktrees/api"]);
+    const [status] = await reconcileCombo({ ...combo!, folders }, { dirty: true });
+    expect(status).toMatchObject({ state: "ok", branch: "feat", dirty: false, target: moved });
+  });
+
+  it("keeps it when it has uncommitted changes, however merged", async () => {
+    const [combo] = (await loadCombos(app)).combos;
+    const { folders } = await taskWorktrees(combo!);
+    writeFileSync(path.join(moved, "wip.txt"), "unsaved\n");
+    const [status] = await reconcileCombo({ ...combo!, folders }, { dirty: true });
+    const pr = { number: 1, url: "https://github.com/o/r/pull/1", headRefOid: status!.head! };
+    expect(taskVerdict(status!, [pr])).toEqual({ keep: "uncommitted changes" });
+    const [outcome] = await teardownCombo({ ...combo!, folders });
+    expect(outcome?.action).toBe("skipped-dirty");
+    expect(existsSync(path.join(moved, "wip.txt"))).toBe(true);
   });
 });
