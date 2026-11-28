@@ -437,8 +437,9 @@ export function parseStatusEvent(payload: unknown, at: number): StatusEvent | nu
 /**
  * who started a turn, by what its UserPromptSubmit says. the hook's `source` names it once claude
  * sends one (2.1.296 does not): `user` (the terminal) and `sdk` (grove chat, the editor) are the
- * person, the rest is claude's own. with none, a background task's end and a Monitor's event come
- * as a `<task-notification>`. a cron or a /loop firing is told by firedBy. anything else is the person
+ * person, the rest is claude's own. a `<task-notification>` is claude's own whatever the source: a
+ * background task's end, a Monitor's event, a worker's notice grove pushed (an sdk message, so a claude
+ * that sends a source may say `sdk`). a cron or a /loop firing is told by firedBy. anything else is the person
  */
 const OWN_SOURCES: ReadonlySet<string> = new Set([
   "system",
@@ -448,8 +449,8 @@ const OWN_SOURCES: ReadonlySet<string> = new Set([
 ]);
 
 function ownTurn(source: string | undefined, prompt: string | undefined): boolean {
-  if (source) return OWN_SOURCES.has(source);
-  return !!prompt?.startsWith("<task-notification>");
+  if (prompt?.startsWith("<task-notification>")) return true;
+  return source ? OWN_SOURCES.has(source) : false;
 }
 
 /** what a /loop with no prompt of its own schedules: a marker, not words */

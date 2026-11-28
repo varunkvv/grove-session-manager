@@ -342,7 +342,7 @@ async function start(): Promise<void> {
     useShell: !appEnv.customRoot,
   });
   // set once the chat host and the worker list are up: a read can come before them
-  let tellWorkers: ReturnType<typeof workerNotifier> | undefined;
+  let workerNotices: ReturnType<typeof workerNotifier> | undefined;
   const background = new BackgroundService({
     claudeBin: () => resolveClaudeBin(appEnv.home, appEnv.claudeBinOverride ?? settings.claudePath),
     env: () => loginEnv.get(),
@@ -352,7 +352,7 @@ async function start(): Promise<void> {
       sessions.setBackground(entries);
       live.applyBackground(entries);
       // a worker that finished is a turn in the chat that started it
-      void tellWorkers?.(entries);
+      void workerNotices?.tell(entries);
     },
   });
 
@@ -438,7 +438,8 @@ async function start(): Promise<void> {
     onReset: (from, to, where) => {
       const project = fresh.get(from)?.project ?? projects.hitFor(from)?.project;
       fresh.delete(from);
-      void workerList.move(from, to);
+      // then a read: a notice waiting on the chat's old id can go out under the new one now
+      void workerList.move(from, to).then(() => background.read());
       fresh.set(to, { ...(project ? { project } : {}), where });
       chatWindows.rekey(from, to);
     },
@@ -452,8 +453,10 @@ async function start(): Promise<void> {
     onLive: (id) => {
       if (workerList.of(id).some(([, w]) => w.told !== true)) void background.read();
     },
+    // a notice that died queued in its claude: told goes back, and the next read says it again
+    onLost: (uuid) => void workerNotices?.lost(uuid),
   });
-  tellWorkers = workerNotifier(workerList, (id, text) => chat.notify(id, text));
+  workerNotices = workerNotifier(workerList, (id, text) => chat.notify(id, text));
   /** sessions grove chat made, until their transcript is in the list */
   const fresh: FreshChats = new Map();
   const chatWindows = new ChatWindows({

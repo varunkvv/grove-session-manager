@@ -103,7 +103,8 @@ afterEach(() => {
 
 function setup(
   delayMs = 2,
-  failFirst = false,
+  /** true: the first claude does not start. a number: that many starts fail */
+  failFirst: boolean | number = false,
   recordings?: string,
   onReset?: (from: string, to: string) => void,
   /** more for the fake: GROVE_FAKE_CHAT_FOLD and the like */
@@ -136,7 +137,7 @@ function setup(
     uploads,
     claudeBin: async () => {
       if (failFirst) {
-        failFirst = false;
+        failFirst = typeof failFirst === "number" && failFirst > 1 ? failFirst - 1 : false;
         throw new Error("no claude here");
       }
       return bin;
@@ -484,7 +485,7 @@ describe("grove chat's host", () => {
         it("is a turn of its own: the bare envelope, no origin, and the chat is running before claude says so", async () => {
           const { s } = await workerSetup();
           await s.host.warm(SESSION, s.where);
-          expect(await s.host.notify(SESSION, NOTICE)).toBe(true);
+          expect(await s.host.notify(SESSION, NOTICE)).toBeTypeOf("string");
           // the keeper reads a running chat as busy: no fork in the gap before claude's init
           expect(s.host.running(SESSION)).toBe(true);
           expect(s.host.status(SESSION).queued).toEqual([]);
@@ -519,7 +520,7 @@ describe("grove chat's host", () => {
           const { s } = await workerSetup(plain);
           await s.host.send(SESSION, s.where, COUNT);
           await until(() => s.host.text(SESSION).length > 0, "the count");
-          expect(await s.host.notify(SESSION, NOTICE)).toBe(true);
+          expect(await s.host.notify(SESSION, NOTICE)).toBeTypeOf("string");
           expect(s.host.status(SESSION).queued).toEqual([]);
           await until(
             () => sent(s).some((m) => m.blocks[0] === NOTICE),
@@ -551,18 +552,83 @@ describe("grove chat's host", () => {
           s.now.at += REAP_MS + 1;
           s.host.reap();
           await until(() => !s.host.hosts(SESSION), "claude to be let go");
-          expect(await s.host.notify(SESSION, NOTICE)).toBe(true);
+          expect(await s.host.notify(SESSION, NOTICE)).toBeTypeOf("string");
           expect(s.host.hosts(SESSION)).toBe(true);
           await until(() => noticed(s), "the notice on the restarted claude");
 
           const before = s.log().length;
-          expect(await s.host.notify("never-opened", NOTICE)).toBe(false);
+          expect(await s.host.notify("never-opened", NOTICE)).toBeUndefined();
           // a window attached and not yet warmed has no folder to start claude in either
           s.host.attach("attached-only", s.window);
-          expect(await s.host.notify("attached-only", NOTICE)).toBe(false);
+          expect(await s.host.notify("attached-only", NOTICE)).toBeUndefined();
           expect(s.host.hosts("never-opened")).toBe(false);
           expect(s.host.hosts("attached-only")).toBe(false);
           expect(s.log()).toHaveLength(before);
+        });
+
+        it("is not pushed to a claude that is closing: reaped, or closed by the orchestrating switch", async () => {
+          const { s } = await workerSetup(plain);
+          await s.host.warm(SESSION, s.where);
+          s.now.at += REAP_MS + 1;
+          s.host.reap();
+          // the process is still up for a moment: a notice pushed now would go with it
+          expect(await s.host.notify(SESSION, NOTICE)).toBeUndefined();
+          await until(() => !s.host.hosts(SESSION), "claude to be let go");
+          const again = await s.host.notify(SESSION, NOTICE);
+          expect(again).toBeTypeOf("string");
+          await until(() => noticed(s), "the notice on the new claude");
+          await turnEnded(s);
+          // an idle switch closes it at once
+          await s.host.setOrchestrating(SESSION, s.where, true);
+          expect(await s.host.notify(SESSION, NOTICE)).toBeUndefined();
+          await until(() => !s.host.status(SESSION).live, "claude to close");
+        });
+
+        it("hears of a notice that went with its claude: the process ended with it queued", async () => {
+          const lost: string[] = [];
+          const { s } = await workerSetup(
+            { ...plain, onLost: (uuid) => lost.push(uuid) },
+            { GROVE_FAKE_CHAT_CRASH_QUEUED: "1" },
+          );
+          await s.host.send(SESSION, s.where, COUNT);
+          await until(() => s.host.text(SESSION).length > 0, "the count");
+          const uuid = await s.host.notify(SESSION, NOTICE);
+          expect(uuid).toBeTypeOf("string");
+          await s.host.interrupt(SESSION);
+          await until(() => lost.length > 0, "the lost notice");
+          expect(lost).toEqual([uuid]);
+          // once: a claude that ended with nothing queued says nothing
+          await until(() => !s.host.status(SESSION).live, "claude to be gone");
+          expect(lost).toHaveLength(1);
+        });
+
+        it("is let go at its turn's end when claude sends no lifecycle frames: the switch is not held forever", async () => {
+          const { s } = await workerSetup(plain, { GROVE_FAKE_CHAT_NO_LIFECYCLE: "1" });
+          await s.host.send(SESSION, s.where, COUNT);
+          await until(() => s.host.text(SESSION).length > 0, "the count");
+          await s.host.setOrchestrating(SESSION, s.where, true);
+          await s.host.notify(SESSION, NOTICE);
+          await s.host.interrupt(SESSION);
+          await until(
+            () => !s.host.status(SESSION).live,
+            "claude to close after the notice's turn",
+          );
+          expect(noticed(s)).toBe(true);
+          expect(s.host.status(SESSION).orchestratingPending).toBe(false);
+        });
+
+        it("a claude that would not start is left alone for a minute, then tried again", async () => {
+          // the first start is the open's, the second the notice's
+          const s = setup(2, 2, undefined, undefined, {}, { keepWarmHours: () => 3 });
+          await s.host.warm(SESSION, s.where);
+          expect(s.host.status(SESSION).live).toBe(false);
+          expect(await s.host.notify(SESSION, NOTICE)).toBeUndefined();
+          // claude would start now: it is not asked to
+          expect(await s.host.notify(SESSION, NOTICE)).toBeUndefined();
+          expect(s.log()).toEqual([]);
+          s.now.at += 61_000;
+          expect(await s.host.notify(SESSION, NOTICE)).toBeTypeOf("string");
+          expect(s.host.status(SESSION).live).toBe(true);
         });
 
         it("says when a claude comes up, for what waited for one", async () => {

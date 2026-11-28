@@ -15,7 +15,8 @@ Keep in mind:
 - the notice has the worker's id, project and state, never its text. the result is read with worker_status
 - opening an old orchestrating chat can start a turn, and a chat whose claude was closed is started to get it, which costs a cold cache
 - workers that finished before 1.3 are not announced. one still running when you update is
-- a notice is written down as told once it has gone to claude. if grove quits in that moment it is lost, and list_workers still shows the worker
+- a notice that was still queued when claude's process ended is sent again on the next read. one lost to a crash or a force quit right after it went to claude is not, but the worker still lands in Needs you and shows in list_workers
+- a chat whose claude will not start is tried again after a minute
 
 ## 1.2
 

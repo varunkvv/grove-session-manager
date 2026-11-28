@@ -14,7 +14,9 @@
 // get_context_usage says are in use), GROVE_FAKE_CHAT_FOLD (1: a message sent while a turn plays
 // is folded into it at the next tool result, as claude code does, instead of playing next),
 // GROVE_FAKE_CHAT_FOLD_MS (how long after its `started` the fold reaches the transcript),
-// GROVE_FAKE_CHAT_NEXT_MS (how long after a turn's end a message waiting for it starts).
+// GROVE_FAKE_CHAT_NEXT_MS (how long after a turn's end a message waiting for it starts),
+// GROVE_FAKE_CHAT_CRASH_QUEUED (1: exits at a turn's end when a message waits, as a killed claude
+// would), GROVE_FAKE_CHAT_NO_LIFECYCLE (1: sends no command_lifecycle frames at all).
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -33,6 +35,8 @@ const TOOL_MS = Number(process.env.GROVE_FAKE_CHAT_TOOL_MS ?? 0);
 const FOLD = process.env.GROVE_FAKE_CHAT_FOLD === "1";
 const FOLD_MS = Number(process.env.GROVE_FAKE_CHAT_FOLD_MS ?? 0);
 const NEXT_MS = Number(process.env.GROVE_FAKE_CHAT_NEXT_MS ?? 0);
+const CRASH_QUEUED = process.env.GROVE_FAKE_CHAT_CRASH_QUEUED === "1";
+const NO_LIFECYCLE = process.env.GROVE_FAKE_CHAT_NO_LIFECYCLE === "1";
 const note = (o) => LOG && fs.appendFileSync(LOG, `${JSON.stringify(o)}\n`);
 
 const DIR = process.env.GROVE_FAKE_CHAT_RECORDINGS || __dirname;
@@ -211,7 +215,7 @@ function recordWorkflow(m) {
 const out = (msg) => process.stdout.write(`${asSession(msg)}\n`);
 /** what became of a message the host stamped a uuid on, as claude code says (recordings/d-queue) */
 const life = (uuid, state) =>
-  uuid && out({ type: "command_lifecycle", command_uuid: uuid, state, uuid: crypto.randomUUID(), session_id: sessionId });
+  uuid && !NO_LIFECYCLE && out({ type: "command_lifecycle", command_uuid: uuid, state, uuid: crypto.randomUUID(), session_id: sessionId });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- the host's settings controls, answered as claude 2.1.296 does (recordings/c-start.jsonl):
@@ -458,6 +462,7 @@ async function play(turn, folded) {
     await play(turns.find((t) => t.text === text) ?? turns[0], folded);
     // claude code says these either side of the turn's result: here after it
     for (const uuid of [m.uuid, ...folded]) life(uuid, "completed");
+    if (CRASH_QUEUED && inbox.some((x) => x.type === "user")) process.exit(1);
     if (NEXT_MS && inbox.some((x) => x.type === "user")) await sleep(NEXT_MS);
   }
   process.exit(0);

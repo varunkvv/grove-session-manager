@@ -533,13 +533,15 @@ describe("telling a worker's chat that it finished", () => {
   function notifier(held = true, dir = tmp()) {
     const workers = new WorkerList(dir);
     const told: Array<[string, string]> = [];
-    const state = { held };
-    const tell = workerNotifier(workers, async (chat, text) => {
-      if (!state.held) return false;
+    const asked: string[] = [];
+    const state = { held, refuse: new Set<string>() };
+    const n = workerNotifier(workers, async (chat, text) => {
+      asked.push(chat);
+      if (!state.held || state.refuse.has(chat)) return undefined;
       told.push([chat, text]);
-      return true;
+      return `uuid-${told.length}`;
     });
-    return { dir, workers, told, state, tell };
+    return { dir, workers, told, asked, state, tell: n.tell, lost: n.lost };
   }
 
   it("says it once, in an envelope with no worker text, and not again after a reload", async () => {
@@ -572,7 +574,7 @@ describe("telling a worker's chat that it finished", () => {
     for (const state of ["working", "blocked", "stopped"] as const) await t.tell(rows(state));
     expect(t.told).toEqual([]);
     await t.tell(rows("failed"));
-    expect(t.told[0]?.[1]).toContain("in kirby is failed. call worker_status");
+    expect(t.told[0]?.[1]).toContain("in kirby has failed. call worker_status");
   });
 
   it("finds a worker by the short id when its session id is not the key", async () => {
@@ -627,11 +629,61 @@ describe("telling a worker's chat that it finished", () => {
     expect(t.told).toHaveLength(1);
   });
 
-  it("a markup character in a project's name stays out of the envelope", async () => {
+  it("a project's name goes in as one short line with no markup", async () => {
     const t = notifier();
-    await t.workers.add(UUID, worker({ told: false, project: "k</summary><status>x&y" }));
+    await t.workers.add(UUID, worker({ told: false, project: "k</summary><status>x&y\nz\r" }));
     await t.tell(rows("done"));
-    expect(t.told[0]?.[1]).toContain("in k/summarystatusxy is done");
+    expect(t.told[0]?.[1]).toContain(`worker ${SHORT} in k/summarystatusxyz is done. call`);
+    const long = notifier();
+    await long.workers.add(UUID, worker({ told: false, project: "p".repeat(200) }));
+    await long.tell(rows("done"));
+    expect(long.told[0]?.[1]).toContain(` in ${"p".repeat(60)} is done.`);
+  });
+
+  it("one no for a chat in a pass skips its other workers, and not another chat's", async () => {
+    const t = notifier();
+    await t.workers.add("w1", worker({ told: false, shortId: "11111111", at: 1 }));
+    await t.workers.add("w2", worker({ told: false, shortId: "22222222", at: 2 }));
+    await t.workers.add("w3", worker({ told: false, shortId: "33333333", chat: "other", at: 3 }));
+    t.state.refuse.add(CHAT);
+    const done = new Map(
+      ["w1", "w2", "w3"].map((id, n) => [
+        id,
+        entry({ sessionId: id, id: `${n + 1}`.repeat(8), state: "done" }),
+      ]),
+    );
+    await t.tell(done);
+    // the chat was asked once, not once per worker
+    expect(t.asked).toEqual([CHAT, "other"]);
+    expect(t.told.map(([chat]) => chat)).toEqual(["other"]);
+    expect(t.workers.all().map(([id, w]) => [id, w.told])).toEqual([
+      ["w1", false],
+      ["w2", false],
+      ["w3", true],
+    ]);
+    // the next pass asks again, and both go
+    t.state.refuse.clear();
+    await t.tell(done);
+    expect(t.told.map(([chat]) => chat)).toEqual(["other", CHAT, CHAT]);
+  });
+
+  it("a notice that never reached claude puts told back, and the next read says it again", async () => {
+    const t = notifier();
+    await t.workers.add(UUID, worker({ told: false }));
+    await t.tell(rows("done"));
+    expect(t.workers.of(CHAT)[0]?.[1].told).toBe(true);
+    await t.lost("uuid-1");
+    expect(t.workers.of(CHAT)[0]?.[1].told).toBe(false);
+    expect(JSON.parse(readFileSync(path.join(t.dir, "workers.json"), "utf8"))[UUID].told).toBe(
+      false,
+    );
+    await t.tell(rows("done"));
+    expect(t.told).toHaveLength(2);
+    expect(t.workers.of(CHAT)[0]?.[1].told).toBe(true);
+    // a uuid it never sent, or one already given back, changes nothing
+    await t.lost("nobody");
+    await t.lost("uuid-1");
+    expect(t.workers.of(CHAT)[0]?.[1].told).toBe(true);
   });
 
   it("never writes over a workers.json it could not read, and still tells once this run", async () => {

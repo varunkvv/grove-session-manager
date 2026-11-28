@@ -4,12 +4,23 @@ import { extractCommand, extractUserText } from "./prompt.ts";
 import { PROMPT_MAX, squash, TITLE_MAX } from "./title.ts";
 
 /** bump when parsing changes what ends up in the cache. it is part of the cache filename. */
-export const PARSER_VERSION = 3;
+export const PARSER_VERSION = 4;
 
 function str(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
   const t = v.trim();
   return t ? t : undefined;
+}
+
+/**
+ * a turn grove pushed itself, such as a finished worker's notice. claude 2.1.332 writes it with no
+ * origin, so its text is all that says it was not a script's
+ */
+function isNotice(e: Record<string, unknown>): boolean {
+  const content = isObject(e.message) ? e.message.content : undefined;
+  const first = Array.isArray(content) ? content[0] : content;
+  const text = isObject(first) ? first.text : first;
+  return typeof text === "string" && text.startsWith("<task-notification>");
 }
 
 /**
@@ -143,11 +154,13 @@ export function parseTranscript(
   if (all.length > 0 && all.every((e) => e.type === "teleported-from")) meta.stub = true;
 
   // grove sends every prompt with origin human, so an sdk session with a user turn and none of
-  // those is somebody's script. only flagged on that positive match.
+  // those is somebody's script. only flagged on that positive match. a notice grove pushed has
+  // no origin and is not a user turn here: a chat /clear'd into one is still a chat
+  const turns = all.filter((e) => e.type === "user" && !isNotice(e));
   if (
     meta.entrypoint?.startsWith("sdk") &&
-    all.some((e) => e.type === "user") &&
-    !all.some((e) => e.type === "user" && isObject(e.origin) && e.origin.kind === "human")
+    turns.length > 0 &&
+    !turns.some((e) => isObject(e.origin) && e.origin.kind === "human")
   ) {
     meta.script = true;
   }

@@ -414,19 +414,30 @@ export async function lastMessageOf(file: string): Promise<string | undefined> {
   return turn?.kind === "turn" ? answerOf(turn.work) || undefined : undefined;
 }
 
+/** a project's name as it goes in a notice: one line, short, and none of the characters that open a tag */
+const SUMMARY_PROJECT_MAX = 60;
+const inSummary = (project: string) =>
+  [...project.replace(/[<>&\n\r]/g, "")].slice(0, SUMMARY_PROJECT_MAX).join("");
+
 /**
  * tells a worker's chat when it finishes: each read of the supervisor's rows (`claude agents`, which
- * a state change already triggers, so no timer) goes through it. one notice per worker, then
- * `told` is written down so a restart does not say it again. a chat that is not held here keeps it
- * `told: false`, and what the chat's next open reads says it. runs one after another: a notify can
- * wait on a claude starting, and a second read must not tell the same worker meanwhile
+ * a state change already triggers, so no timer) goes through `tell`. one notice per worker, then
+ * `told` is written down so a restart does not say it again. a chat that cannot take it now keeps it
+ * `told: false`: the host says no for a chat not held here (its next open reads again) and for one
+ * whose claude would not start (it waits before trying again). one no in a pass skips that chat's
+ * other workers. `lost` is the host saying a notice never reached claude: told goes back to false.
+ * passes run one after another: a notify can wait on a claude starting, and a second read must not
+ * tell the same worker meanwhile
  */
 export function workerNotifier(
   workers: WorkerList,
-  notify: (chat: string, text: string) => Promise<boolean>,
-): (entries: ReadonlyMap<string, BackgroundEntry>) => Promise<void> {
+  notify: (chat: string, text: string) => Promise<string | undefined>,
+) {
   let last: Promise<void> = Promise.resolve();
+  /** the notices that went out, by the uuid the host gave each, and the worker each was about */
+  const sent = new Map<string, string>();
   const tell = async (entries: ReadonlyMap<string, BackgroundEntry>) => {
+    const refused = new Set<string>();
     for (const [id, w] of workers.all()) {
       if (w.told === true) continue;
       const state = rowFor(id, w, entries)[1]?.state;
@@ -436,15 +447,30 @@ export function workerNotifier(
         await workers.setTold(id, finished);
         continue;
       }
-      if (!finished) continue;
+      if (!finished || refused.has(w.chat)) continue;
       // no worker text and no markup of anyone's in it: core reads this envelope as claude's own turn
-      const project = w.project.replace(/[<>&]/g, "");
-      const text = `<task-notification><summary>worker ${w.shortId ?? id} in ${project} is ${state}. call worker_status for its result</summary></task-notification>`;
-      if (await notify(w.chat, text)) await workers.setTold(id, true);
+      const text = `<task-notification><summary>worker ${w.shortId ?? id} in ${inSummary(w.project)} ${state === "failed" ? "has failed" : "is done"}. call worker_status for its result</summary></task-notification>`;
+      const uuid = await notify(w.chat, text);
+      if (!uuid) {
+        refused.add(w.chat);
+        continue;
+      }
+      sent.set(uuid, id);
+      await workers.setTold(id, true);
     }
   };
-  return (entries) => {
-    last = last.then(() => tell(entries)).catch((e) => log.warn("telling a worker's chat:", e));
-    return last;
+  return {
+    /** one read of the supervisor's rows */
+    tell(entries: ReadonlyMap<string, BackgroundEntry>): Promise<void> {
+      last = last.then(() => tell(entries)).catch((e) => log.warn("telling a worker's chat:", e));
+      return last;
+    },
+    /** a notice the host pushed never began. the next read tells it again */
+    lost(uuid: string): Promise<void> {
+      const id = sent.get(uuid);
+      if (id === undefined) return Promise.resolve();
+      sent.delete(uuid);
+      return workers.setTold(id, false);
+    },
   };
 }

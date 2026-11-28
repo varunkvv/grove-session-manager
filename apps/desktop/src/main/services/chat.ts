@@ -435,6 +435,11 @@ export interface ChatHostOptions {
    * that finished while the chat was not held) can be told now
    */
   onLive?: (id: string) => void;
+  /**
+   * a notice `notify` pushed that its claude never began: the process ended with it still queued.
+   * by the uuid `notify` returned, so what told the chat can tell it again
+   */
+  onLost?: (uuid: string) => void;
 }
 
 /** what a card no hook announces asks, as its own label says it. undefined for a tool's ask */
@@ -795,8 +800,18 @@ interface Hosted {
   orchestrating?: boolean;
   /** what the last role reminder said and how many messages ago, so it is not sent on each one */
   reminded?: ReminderState;
-  /** worker notices pushed that claude has not begun: not the person's queue, but a restart waits */
-  notices: Set<string>;
+  /**
+   * worker notices pushed that claude has not begun, each with the count of turn ends (`results`) at
+   * which it is let go anyway: a claude that sends no command_lifecycle must not hold a restart
+   * forever. not the person's queue, but a restart waits for them
+   */
+  notices: Map<string, number>;
+  /** turn ends seen from this claude */
+  results: number;
+  /** claude is being closed: whatever is pushed now is lost with it */
+  closing?: boolean;
+  /** a start for a notice failed: not tried again before this */
+  noticeAfter?: number;
   /**
    * what its claude was started with, kept for as long as its cache is: the cache keeper's fork
    * must send the same agents, which are part of the cached prefix, whatever was switched or
@@ -916,7 +931,8 @@ export class ChatHost {
         windows: new Set(),
         lastActive: this.now(),
         afterTurn: [],
-        notices: new Set(),
+        notices: new Map(),
+        results: 0,
         commands: [],
         agents: new Map(),
         tasks: new ChatTasks(),
@@ -1066,26 +1082,38 @@ export class ChatHost {
     if (!h.status.live) throw new Error(h.status.error ?? "Claude did not start.");
   }
 
+  /** how long a chat whose claude would not start for a notice is left alone */
+  private static readonly NOTICE_BACKOFF_MS = 60_000;
+
   /**
    * a worker finished: a turn of its own in this chat, started by grove and not by the person. never
    * `send()`: it is not their reply (no reminder counted, no row in their queue, nothing marked
-   * seen). while a turn runs claude queues it. a reaped claude is started first. false when the
-   * chat is not held here or claude did not start: nothing was pushed, and the caller asks again
+   * seen). while a turn runs claude queues it. a reaped claude is started first. the uuid it went
+   * with, or undefined when nothing was pushed: the chat is not held here, its claude is closing,
+   * or would not start (not tried again for a minute). the caller asks again later
    */
-  async notify(id: string, text: string): Promise<boolean> {
+  async notify(id: string, text: string): Promise<string | undefined> {
     const h = this.hosted.get(id);
     // never warmed here: no folder to start claude in. the open that does it tells what waits
-    if (!h?.where.cwd) return false;
+    if (!h?.where.cwd || h.closing) return undefined;
+    if (h.noticeAfter !== undefined && this.now() < h.noticeAfter) return undefined;
     await this.warm(id, h.where);
-    if (!h.q || !h.status.live) return false;
+    // closing: a message pushed to a claude on its way out is gone with it
+    if (!h.q || !h.status.live || h.closing) {
+      if (!h.status.live) h.noticeAfter = this.now() + ChatHost.NOTICE_BACKOFF_MS;
+      return undefined;
+    }
+    h.noticeAfter = undefined;
     const queued = h.status.running;
-    h.notices.add(h.prompts.notice(text));
+    const uuid = h.prompts.notice(text);
+    // a turn of its own is over at the next turn end, one queued behind a turn at the one after
+    h.notices.set(uuid, h.results + (queued ? 2 : 1));
     if (!queued) {
       if (h.status.notes?.length) this.set(h, { notes: [] });
       // as send() does: the keeper must not fork in the gap before claude's init
       this.turnStarted(h);
     }
-    return true;
+    return uuid;
   }
 
   /**
@@ -1311,7 +1339,7 @@ export class ChatHost {
         return;
       }
       this.set(h, { orchestratingPending: false });
-      h.q.close();
+      this.close(h);
     };
     if (h.status.running) {
       this.set(h, { orchestratingPending: true });
@@ -1439,7 +1467,7 @@ export class ChatHost {
       await h.q.interrupt().catch(() => {});
       await Promise.race([ended, new Promise((r) => setTimeout(r, RELEASE_WAIT_MS))]);
     }
-    h.q?.close();
+    this.close(h);
     await h.ended;
   }
 
@@ -1451,12 +1479,19 @@ export class ChatHost {
     const up = [...this.hosted.values()].filter((h) => h.q).map((h) => h.id);
     if (up.length > 0) this.o.letGo?.(up);
     for (const h of this.hosted.values()) {
-      h.q?.close();
+      this.close(h);
       h.watching?.close();
     }
   }
 
   // ---------- inside
+
+  /** closes its claude: a notice pushed from here on would be lost with it */
+  private close(h: Hosted): void {
+    if (!h.q) return;
+    h.closing = true;
+    h.q.close();
+  }
 
   /** called every minute. a test calls it itself */
   reap(): void {
@@ -1471,7 +1506,7 @@ export class ChatHost {
         h.tasks.tasks.length === 0,
     );
     if (idle.length > 0) this.o.letGo?.(idle.map((h) => h.id));
-    for (const h of idle) h.q?.close();
+    for (const h of idle) this.close(h);
   }
 
   /**
@@ -1731,7 +1766,10 @@ export class ChatHost {
     if (h.q !== q) return;
     // the process is gone: what it was asked dies with it, and the next send starts another
     h.q = undefined;
+    h.closing = false;
     h.prompts = new Prompts();
+    // a notice still queued went with the process: the one that told the chat says it again
+    const lost = [...h.notices.keys()];
     h.notices.clear();
     for (const w of h.waiting.values()) w.resolve({ behavior: "deny", message: "Stopped." });
     h.waiting.clear();
@@ -1760,6 +1798,7 @@ export class ChatHost {
     });
     this.flushNow(h);
     this.o.onChange?.();
+    for (const uuid of lost) this.o.onLost?.(uuid);
     for (const run of after) run();
   }
 
@@ -1947,6 +1986,9 @@ export class ChatHost {
           rev: h.status.rev + 1,
         });
         this.o.onChange?.();
+        // a notice is let go at its turn's end whether or not claude said it began: settle must not wait on it
+        h.results++;
+        for (const [uuid, ends] of h.notices) if (ends <= h.results) h.notices.delete(uuid);
         for (const run of h.afterTurn.splice(0)) run();
         // the cache keeper's clock starts again. the turn wrote its prefix, so a miss is forgotten
         h.lastTurn = this.now();
