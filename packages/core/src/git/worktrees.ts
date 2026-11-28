@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, readFile, rmdir, stat, unlink } from "node:fs/pr
 import path from "node:path";
 import { targetDirFor } from "../combos/schema.ts";
 import { mapLimit } from "../fsx.ts";
+import type { MergedPr } from "../github/prs.ts";
 import { pathRelation, realpathLoose, samePath } from "../paths.ts";
 import type {
   BranchSpec,
@@ -36,6 +37,11 @@ export interface EnsureOptions extends GitOptions {
 
 export interface TeardownOptions extends GitOptions {
   onOutcome?: (outcome: TeardownOutcome) => void;
+  /**
+   * the commit a worktree was judged at, by its target dir. one that is somewhere else when git
+   * is asked under the lock is left alone: what was decided is not what is there
+   */
+  expectHead?: ReadonlyMap<string, string>;
 }
 
 const ADD_TIMEOUT_MS = 600_000;
@@ -536,6 +542,10 @@ async function removeFolder(
       return say("failed", { message: "git still lists the worktree after a prune", git });
     }
     if (now.state !== "ok") return leave(now);
+    const expected = opts.expectHead?.get(target);
+    if (expected !== undefined && now.head !== expected) {
+      return say("untouched", { message: "changed since the look" });
+    }
 
     const dest = path.resolve(target);
     const removed = await mutate(["worktree", "remove", dest], run, REMOVE_TIMEOUT_MS);
@@ -624,4 +634,33 @@ export async function taskWorktrees(
   }
   const inThere = failed.length > 0 && (await readdir(dir).catch(() => [])).length > 0;
   return { folders, unchecked: inThere ? failed : [] };
+}
+
+/**
+ * whether a task worktree may go, from what git says of it and what github says of its branch.
+ * the first match wins and anything unknown is kept. it goes only when a PR github merged into
+ * the default branch ended on exactly the commit the worktree is at: that covers a squash merge,
+ * which never makes the branch an ancestor of main, and leaves nothing local out of what was
+ * merged. `merged` is undefined when github was not asked or did not answer
+ */
+export function taskVerdict(
+  status: FolderStatus,
+  merged: readonly MergedPr[] | undefined,
+): { keep: string } | { merged: MergedPr } {
+  if (status.state !== "ok") return { keep: status.message ?? "not a worktree git lists" };
+  if (status.locked) return { keep: "locked" };
+  if (status.detached || !status.branch) return { keep: "no branch" };
+  if (status.dirty === undefined) return { keep: "could not check for changes" };
+  if (status.dirty) return { keep: "uncommitted changes" };
+  if (!merged) return { keep: "could not ask github" };
+  const [first] = merged;
+  if (!first) return { keep: "no merged PR" };
+  const same = merged.filter((pr) => pr.headRefOid === status.head);
+  const [stacked] = same;
+  if (!stacked) return { keep: `HEAD is not what #${first.number} merged` };
+  // a PR merged into another feature branch is not on the default branch yet
+  const home = same.find((pr) => pr.baseRefName === pr.defaultBranch);
+  return home
+    ? { merged: home }
+    : { keep: `PR merged into ${stacked.baseRefName}, not ${stacked.defaultBranch}` };
 }

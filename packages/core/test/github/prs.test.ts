@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  type BranchRef,
   checksQuery,
   chunk,
+  mergedKey,
+  mergedQuery,
   type PrRef,
   parseFailingChecks,
+  parseGithubRemote,
+  parseMergedResponse,
   parsePrInfo,
   parsePrResponse,
   parsePrUrl,
@@ -351,5 +356,158 @@ describe("the PR pane's one PR", () => {
     expect(parsePrInfo(answer({ ...pr, mergeable: "MERGEABLE" }))?.conflicts).toBe(false);
     expect(parsePrInfo(JSON.stringify({ data: { repository: { pullRequest: null } } }))).toBeNull();
     expect(parsePrInfo("not json")).toBeNull();
+  });
+});
+
+describe("parseGithubRemote", () => {
+  it("reads https, ssh:// and the scp form, with or without .git", () => {
+    const want = { host: "github.com", owner: "o", repo: "r" };
+    for (const url of [
+      "https://github.com/o/r",
+      "https://github.com/o/r.git",
+      "https://github.com/o/r/",
+      "https://user:token@github.com/o/r.git",
+      "ssh://git@github.com/o/r.git",
+      "ssh://git@github.com:22/o/r.git",
+      "git@github.com:o/r.git",
+      "git@github.com:o/r",
+      "  https://GitHub.com/o/r.git\n",
+    ]) {
+      expect(parseGithubRemote(url), url).toEqual(want);
+    }
+  });
+
+  it("keeps a dot in the repo's name and reads an enterprise host", () => {
+    expect(parseGithubRemote("git@git.corp.io:team/app.js.git")).toEqual({
+      host: "git.corp.io",
+      owner: "team",
+      repo: "app.js",
+    });
+  });
+
+  it("is null for what is not an owner and a repo on a host: a path, file://, http, a nested group", () => {
+    for (const url of [
+      "",
+      "/Users/me/src/r",
+      "../r",
+      "file:///Users/me/src/r",
+      "http://github.com/o/r",
+      "https://github.com/o",
+      "https://gitlab.com/group/sub/r.git",
+      'https://github.com/o/r"x',
+      "git@github.com:o/r/extra",
+    ]) {
+      expect(parseGithubRemote(url), url).toBeNull();
+    }
+  });
+});
+
+describe("the merged PRs of a branch", () => {
+  const at = (branch: string, repo = "r", host = "github.com"): BranchRef => ({
+    host,
+    owner: "o",
+    repo,
+    branch,
+  });
+  // a node as github answers it, and the PR parse makes of it: the repo's default branch is added
+  const pr = (n: number, oid: string, baseRefName = "main") => ({
+    number: n,
+    url: `https://github.com/o/r/pull/${n}`,
+    headRefOid: oid,
+    baseRefName,
+  });
+  const merged = (n: number, oid: string, baseRefName = "main") => ({
+    ...pr(n, oid, baseRefName),
+    defaultBranch: "main",
+  });
+  const nodes = (...prs: ReturnType<typeof pr>[]) => ({ nodes: prs });
+  const repoOf = (rest: Record<string, unknown>) => ({
+    defaultBranchRef: { name: "main" },
+    ...rest,
+  });
+
+  it("asks one query for every branch, a repo per alias, a branch once", () => {
+    const q = mergedQuery([at("a"), at("b"), at("a"), at("c", "other")]);
+    expect(q.match(/repository\(/g)).toHaveLength(2);
+    expect(q.match(/headRefName: "a"/g)).toHaveLength(1);
+    expect(q).toContain(
+      'r0: repository(owner: "o", name: "r") { defaultBranchRef { name } b0: pullRequests(',
+    );
+    // where each was merged to, to tell a stacked PR from one on the default branch
+    expect(q).toContain("nodes { number url headRefOid baseRefName }");
+    expect(q).toContain('r1: repository(owner: "o", name: "other")');
+    expect(q).toContain("states: MERGED");
+  });
+
+  it("quotes a branch name that holds a quote or a backslash", () => {
+    const q = mergedQuery([at('we"ird\\name')]);
+    expect(q).toContain('headRefName: "we\\"ird\\\\name"');
+    // nothing of the name is left outside its string
+    expect(q.replace(/"(?:[^"\\]|\\.)*"/g, '""')).not.toContain("ird");
+  });
+
+  it("answers by key: a branch with nothing merged is an empty list, a missing repo has no entry", () => {
+    const refs = [at("a"), at("b"), at("c", "gone")];
+    const stdout = JSON.stringify({
+      data: { r0: repoOf({ b0: nodes(pr(13, "b4f506a")), b1: nodes() }), r1: null },
+      errors: [{ type: "NOT_FOUND", path: ["r1"] }],
+    });
+    const found = parseMergedResponse(stdout, refs);
+    expect(found?.get(mergedKey(refs[0] as BranchRef))).toEqual([merged(13, "b4f506a")]);
+    expect(found?.get(mergedKey(refs[1] as BranchRef))).toEqual([]);
+    expect(found?.has(mergedKey(refs[2] as BranchRef))).toBe(false);
+    expect(found?.size).toBe(2);
+  });
+
+  it("a half answer keeps what is there, and a node that is not a PR is skipped", () => {
+    const refs = [at("a"), at("b")];
+    const stdout = JSON.stringify({
+      data: {
+        r0: repoOf({ b0: { nodes: [{ number: 1 }, null, pr(2, "abc")] }, b1: null }),
+      },
+    });
+    const found = parseMergedResponse(stdout, refs);
+    expect(found?.get(mergedKey(refs[0] as BranchRef))).toEqual([merged(2, "abc")]);
+    expect(found?.has(mergedKey(refs[1] as BranchRef))).toBe(false);
+  });
+
+  it("reads where a PR was merged to beside the repo's default branch, so a stacked PR can be told", () => {
+    const refs = [at("a")];
+    const stdout = JSON.stringify({
+      data: {
+        r0: {
+          defaultBranchRef: { name: "main" },
+          b0: nodes(pr(4, "abc", "feature/base"), pr(5, "def")),
+        },
+      },
+    });
+    const found = parseMergedResponse(stdout, refs)?.get(mergedKey(refs[0] as BranchRef));
+    expect(found).toEqual([merged(4, "abc", "feature/base"), merged(5, "def")]);
+    expect(found?.map((p) => p.baseRefName === p.defaultBranch)).toEqual([false, true]);
+  });
+
+  it("a repo with no default branch in the answer, and a PR with no base, are not trusted", () => {
+    const refs = [at("a"), at("b", "empty")];
+    const noBase = { number: 1, url: "u", headRefOid: "abc" };
+    const stdout = JSON.stringify({
+      data: {
+        r0: { defaultBranchRef: { name: "main" }, b0: { nodes: [noBase, pr(2, "def")] } },
+        r1: { defaultBranchRef: null, b0: nodes(pr(3, "abc")) },
+      },
+    });
+    const found = parseMergedResponse(stdout, refs);
+    expect(found?.get(mergedKey(refs[0] as BranchRef))).toEqual([merged(2, "def")]);
+    expect(found?.has(mergedKey(refs[1] as BranchRef))).toBe(false);
+  });
+
+  it("is null when stdout has no data: a 502, a login failure, nothing", () => {
+    for (const out of ["", "not json", JSON.stringify({ errors: [] }), "[]"]) {
+      expect(parseMergedResponse(out, [at("a")]), out).toBeNull();
+    }
+  });
+
+  it("keys ignore the case of the repo, not of the branch", () => {
+    expect(mergedKey({ ...at("Feat"), owner: "O", repo: "R" })).toBe(mergedKey(at("Feat")));
+    expect(mergedKey(at("feat"))).not.toBe(mergedKey(at("Feat")));
   });
 });

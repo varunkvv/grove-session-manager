@@ -1,6 +1,7 @@
 import { type FSWatcher, watch } from "node:fs";
 import path from "node:path";
 import {
+  type BranchRef,
   type Combo,
   type ComboFolder,
   type ComboSyncReport,
@@ -12,11 +13,15 @@ import {
   type FolderOutcome,
   type FolderStatus,
   loadCombos,
+  type MergedPr,
+  mergedKey,
   type PrepareOptions,
   type ProjectId,
+  parseGithubRemote,
   prepareComboOpen,
   projectIdOf,
   reconcileCombo,
+  remoteUrl,
   repairCombo,
   repairFolder,
   samePath,
@@ -24,6 +29,7 @@ import {
   syncComboSettings,
   type TeardownOutcome,
   targetDirFor,
+  taskVerdict,
   taskWorktrees,
   teardownCombo,
   updateCombos,
@@ -33,7 +39,8 @@ import {
   watchComboStatusHooks,
   workspaceFilePath,
 } from "@grove/core";
-import type { ToastMessage } from "../../shared/ipc.ts";
+import type { ToastMessage, WorktreeList, WorktreeRow } from "../../shared/ipc.ts";
+import { TEARDOWN_WORD } from "../../shared/teardown.ts";
 import { AppError } from "../errors.ts";
 import { log } from "../log.ts";
 import type { OpQueue } from "../opQueue.ts";
@@ -54,6 +61,17 @@ import {
 } from "./views.ts";
 
 export type Lane = "mutate" | "read";
+
+/** a task worktree as it was judged: the commit it was at is what git is told to expect */
+interface Task {
+  folder: ComboFolder;
+  row: WorktreeRow;
+  target: string;
+  head?: string;
+}
+
+/** the merged PRs of each branch by `mergedKey`, from github. null: gh is off */
+export type MergedHeads = (refs: BranchRef[]) => Promise<Map<string, MergedPr[]> | null>;
 
 const COMBOS_DEBOUNCE_MS = 200;
 
@@ -478,6 +496,99 @@ export class ComboService {
     // its folder is about to go to the Trash: nothing of ours keeps watching it there
     this.watchStatusHooks();
     return { remaining: [] };
+  }
+
+  // --- task worktrees ----------------------------------------------------
+
+  /** every task worktree of the project with its verdict, worked out now. nothing is stored */
+  private async lookAtTasks(
+    combo: Combo,
+    mergedHeads: MergedHeads,
+  ): Promise<{ tasks: Task[]; unchecked: string[] }> {
+    const { gitPath } = this.opts;
+    const { folders, unchecked } = await taskWorktrees(combo, { gitPath });
+    const statuses = await reconcileCombo({ ...combo, folders }, { gitPath, dirty: true });
+    const remotes = new Map<string, ReturnType<typeof parseGithubRemote>>();
+    for (const repo of new Set(folders.map((f) => f.path))) {
+      const url = await remoteUrl(repo, { gitPath });
+      remotes.set(repo, url ? parseGithubRemote(url) : null);
+    }
+    // only a worktree that is on a branch of a github clone has anything to ask
+    const refs = statuses.map((status, i): BranchRef | undefined => {
+      const remote = remotes.get(folders[i]?.path ?? "");
+      return remote && status.state === "ok" && status.branch
+        ? { ...remote, branch: status.branch }
+        : undefined;
+    });
+    const asks = refs.filter((r): r is BranchRef => !!r);
+    const merged = asks.length > 0 ? await mergedHeads(asks) : null;
+    const tasks = statuses.map((status, i) => {
+      const ref = refs[i];
+      const verdict = taskVerdict(status, ref && merged ? merged.get(mergedKey(ref)) : undefined);
+      const row: WorktreeRow = {
+        name: path.basename(status.target),
+        ...(status.branch ? { branch: status.branch } : {}),
+        ...("merged" in verdict
+          ? { pr: { number: verdict.merged.number, url: verdict.merged.url } }
+          : { keep: verdict.keep }),
+      };
+      return { folder: folders[i] as ComboFolder, row, target: status.target, head: status.head };
+    });
+    return { tasks, unchecked: unchecked.map((u) => path.basename(u.repo)) };
+  }
+
+  worktreeList(combo: Combo, mergedHeads: MergedHeads): Promise<WorktreeList> {
+    return this.opts.queue.run("read", async () => {
+      const { tasks, unchecked } = await this.lookAtTasks(combo, mergedHeads);
+      return { rows: tasks.map((t) => t.row), unchecked };
+    });
+  }
+
+  /**
+   * takes out the task worktrees github has merged, a plain `git worktree remove` each, which
+   * git refuses for uncommitted work or a lock. what goes is worked out here, now: the page never
+   * names a worktree. only these folders are torn down, never combo.folders (a working copy of
+   * the combo is not a task worktree). the branches stay. returns what is left
+   */
+  async removeMerged(
+    combo: Combo,
+    mergedHeads: MergedHeads,
+  ): Promise<WorktreeList & { removed: number }> {
+    const { tasks, unchecked } = await this.opts.queue.run("read", () =>
+      this.lookAtTasks(combo, mergedHeads),
+    );
+    const picked = tasks.filter((t) => t.row.pr);
+    const outcomes =
+      picked.length === 0
+        ? []
+        : await this.mutate(() =>
+            teardownCombo(
+              { ...combo, folders: picked.map((t) => t.folder) },
+              {
+                gitPath: this.opts.gitPath,
+                // one that moved since the look is left alone, under git's own lock
+                expectHead: new Map(picked.flatMap((t) => (t.head ? [[t.target, t.head]] : []))),
+              },
+            ),
+          );
+    const outcomeOf = new Map(picked.map((t, i) => [t, outcomes[i]]));
+    const rows: WorktreeRow[] = [];
+    let removed = 0;
+    for (const t of tasks) {
+      const outcome = outcomeOf.get(t);
+      if (outcome?.action === "removed") {
+        removed++;
+        continue;
+      }
+      // a removal git refused stays, with its words
+      const { pr: _, ...rest } = t.row;
+      const why =
+        outcome?.action === "untouched" && outcome.message
+          ? outcome.message
+          : outcome && TEARDOWN_WORD[outcome.action].toLowerCase();
+      rows.push(why ? { ...rest, keep: why } : t.row);
+    }
+    return { rows, unchecked, removed };
   }
 
   // --- runtime state -----------------------------------------------------

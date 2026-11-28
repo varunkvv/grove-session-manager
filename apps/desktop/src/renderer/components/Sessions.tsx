@@ -40,6 +40,7 @@ import {
   Time,
   useRowDoubleClick,
 } from "./ui.tsx";
+import { Worktrees } from "./Worktrees.tsx";
 
 /** rows with no description that came into sight, sent to main together a moment later */
 const inSight = new Set<string>();
@@ -286,6 +287,7 @@ export function Sessions({ scope }: { scope: ProjectId | null }) {
   const { hits, inbox, now, query } = input;
   const active = useStore((s) => (s.keys ? s.active[screen] : null));
   const peek = input.peek;
+  const worktrees = useStore((s) => s.worktrees && scope !== null);
 
   const tokens = useMemo(() => tokenize(query), [query]);
   const typed = tokens.length > 0;
@@ -335,22 +337,31 @@ export function Sessions({ scope }: { scope: ProjectId | null }) {
       testId={screen}
       root={pair.root}
       from={query}
-      label={open && (open.state ? `${stateWord(open.state)}: ${open.hit.title}` : open.hit.title)}
+      label={
+        worktrees
+          ? "Worktrees"
+          : open && (open.state ? `${stateWord(open.state)}: ${open.hit.title}` : open.hit.title)
+      }
       panel={
-        open && (
-          <SessionPanel
-            key={open.hit.sessionId}
-            // its inbox row while it needs him: that one is pushed, the list is asked for
-            session={open.row ?? open.hit}
-            project={open.hit.project}
-            state={open.state}
-            at={open.row?.at ?? open.hit.activityMs}
-            row={open.row}
-            // the list's, not the inbox row's: a session that needs him can have them too
-            tasks={open.hit.tasks}
-            // the same as Escape
-            onClose={() => perform({ type: "close-panel" })}
-          />
+        worktrees && project ? (
+          // the same as Escape
+          <Worktrees project={project} onClose={() => perform({ type: "close-panel" })} />
+        ) : (
+          open && (
+            <SessionPanel
+              key={open.hit.sessionId}
+              // its inbox row while it needs him: that one is pushed, the list is asked for
+              session={open.row ?? open.hit}
+              project={open.hit.project}
+              state={open.state}
+              at={open.row?.at ?? open.hit.activityMs}
+              row={open.row}
+              // the list's, not the inbox row's: a session that needs him can have them too
+              tasks={open.hit.tasks}
+              // the same as Escape
+              onClose={() => perform({ type: "close-panel" })}
+            />
+          )
         )
       }
     >

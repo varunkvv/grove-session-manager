@@ -252,6 +252,20 @@ export interface OpenReport {
 
 // what the page gets: views built in main.
 
+/** a task worktree of a project: removable when `pr` says github merged it, else kept for `keep` */
+export interface WorktreeRow {
+  name: string;
+  branch?: string;
+  pr?: { number: number; url: string };
+  keep?: string;
+}
+
+/** `unchecked`: the clones git would not list, by name. their worktrees are not in `rows` */
+export interface WorktreeList {
+  rows: WorktreeRow[];
+  unchecked: string[];
+}
+
 export interface ProjectView {
   /** basename(root). a rename never changes it */
   id: ProjectId;
@@ -617,6 +631,16 @@ export interface Api {
   repairProject(id: ProjectId): Promise<Outcome<FolderOutcome[]>>;
   /** the project's window in the editor, without landing on a session */
   openProject(id: ProjectId): Promise<Outcome<OpenReport>>;
+  /**
+   * the worktrees Claude made in the project folder, and which of them github has merged. works
+   * it out fresh, with a gh call or two
+   */
+  projectWorktrees(id: ProjectId): Promise<Outcome<WorktreeList>>;
+  /**
+   * takes the merged ones out, never forced, branches kept. main works out which again: nothing
+   * the page holds says what goes. the list is what is left
+   */
+  removeMergedWorktrees(id: ProjectId): Promise<Outcome<WorktreeList & { removed: number }>>;
 
   editorStatus(refresh?: boolean): Promise<EditorStatus>;
   installCompanion(): Promise<Outcome>;
@@ -665,6 +689,8 @@ export const INVOKE_CHANNELS = [
   "setArchived",
   "repairProject",
   "openProject",
+  "projectWorktrees",
+  "removeMergedWorktrees",
   "editorStatus",
   "installCompanion",
   "updateSettings",

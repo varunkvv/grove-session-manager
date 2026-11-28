@@ -1,5 +1,11 @@
 import { startBlocked } from "../logic/views.ts";
-import { archiveProject, editProject, newSession, openProject } from "../state/actions.ts";
+import {
+  archiveProject,
+  editProject,
+  newSession,
+  openProject,
+  openWorktrees,
+} from "../state/actions.ts";
 import { currentProject, useStore } from "../state/store.ts";
 import { Button, Icon, Kbd, ProjectMark } from "./ui.tsx";
 
@@ -94,6 +100,15 @@ export function TopBar() {
             data-testid="open-project"
           >
             Open in {editor}
+          </Button>
+          <Button
+            variant="quiet"
+            size="sm"
+            title={`The worktrees Claude made in ${project.name}, and the merged ones to remove`}
+            onClick={openWorktrees}
+            data-testid="worktrees"
+          >
+            Worktrees
           </Button>
           <Button
             variant="quiet"

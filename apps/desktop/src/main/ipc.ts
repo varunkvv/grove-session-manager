@@ -157,6 +157,8 @@ const OUTCOME_METHODS: ReadonlySet<keyof Api> = new Set<keyof Api>([
   "setArchived",
   "repairProject",
   "openProject",
+  "projectWorktrees",
+  "removeMergedWorktrees",
   "installCompanion",
   "updateSettings",
   "openExternal",
@@ -754,6 +756,14 @@ function buildHandlers(deps: Deps): Handlers {
 
     async openProject(id) {
       return openWindow(combos.byId(id));
+    },
+
+    async projectWorktrees(id) {
+      return combos.worktreeList(combos.byId(id), (refs) => deps.prs.mergedHeads(refs));
+    },
+
+    async removeMergedWorktrees(id) {
+      return combos.removeMerged(combos.byId(id), (refs) => deps.prs.mergedHeads(refs));
     },
 
     async editorStatus(refresh) {

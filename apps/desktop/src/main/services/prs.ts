@@ -1,13 +1,17 @@
 import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import {
+  type BranchRef,
   checksQuery,
   chunk,
   type FailingCheck,
+  type MergedPr,
+  mergedQuery,
   type PrInfo,
   type PrRef,
   type PrStatus,
   parseFailingChecks,
+  parseMergedResponse,
   parsePrInfo,
   parsePrResponse,
   parsePrUrl,
@@ -339,5 +343,38 @@ export class PrService {
     })().finally(() => this.infoAsking.delete(url));
     this.infoAsking.set(url, p);
     return p;
+  }
+
+  /**
+   * the merged PRs of each branch, by `mergedKey`, asked fresh each time. a branch whose host gh
+   * is not logged in to, or whose chunk did not answer, has no entry. null: gh is off. not a
+   * link a transcript made, so nothing is cached and nothing joins the PR rows
+   */
+  async mergedHeads(refs: BranchRef[]): Promise<Map<string, MergedPr[]> | null> {
+    if (!refs.length) return new Map();
+    if (!this.opts.enabled() || this.off) return null;
+    const hosts = await this.loggedIn();
+    if (!hosts) return null;
+    const found = new Map<string, MergedPr[]>();
+    for (const host of new Set(refs.map((r) => r.host))) {
+      if (!hosts.has(host)) continue;
+      for (const part of chunk(refs.filter((r) => r.host === host))) {
+        const args = ["api", "graphql", "-f", `query=${mergedQuery(part)}`];
+        if (host !== "github.com") args.push("--hostname", host);
+        const out = await this.exec(args);
+        const parsed = parseMergedResponse(out.stdout, part);
+        if (parsed) {
+          for (const [key, prs] of parsed) found.set(key, prs);
+          continue;
+        }
+        const why = offReason(out);
+        if (why) {
+          this.turnOff(why);
+          return null;
+        }
+        this.problem(`merged exit ${out.code}: ${(out.stderr || out.stdout).trim().slice(0, 200)}`);
+      }
+    }
+    return found;
   }
 }

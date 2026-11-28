@@ -158,6 +158,114 @@ export function parsePrResponse(
   return { found, missing };
 }
 
+/** where a clone's origin is on github, from its remote url. null for anything else */
+export function parseGithubRemote(url: string): Omit<PrRef, "number" | "url"> | null {
+  const text = url.trim();
+  // https://host/o/r(.git), ssh://git@host(:port)/o/r(.git), git@host:o/r(.git)
+  const m =
+    /^(?:https:\/\/|ssh:\/\/)(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(
+      text,
+    ) ?? /^(?:[^@/\s]+@)?([^/:\s]+):([^/\s]+)\/([^/\s]+?)(?:\.git)?$/.exec(text);
+  if (!m) return null;
+  const [, host, owner, repo] = m;
+  if (!host || !owner || !repo || !NAME.test(owner) || !NAME.test(repo)) return null;
+  return { host: host.toLowerCase(), owner, repo };
+}
+
+/** a branch of a repo, to ask which merged PR it had */
+export interface BranchRef extends Omit<PrRef, "number" | "url"> {
+  branch: string;
+}
+
+/** a PR github merged: the commit its branch ended on, and where it was merged to */
+export interface MergedPr {
+  number: number;
+  url: string;
+  headRefOid: string;
+  /** the branch it was merged into. a stacked PR is merged into another feature branch */
+  baseRefName: string;
+  /** the repo's default branch, when it was asked */
+  defaultBranch: string;
+}
+
+/** at most this many PRs of one branch are read: a name reused more often than that is not */
+const MERGED_PER_BRANCH = 10;
+
+/** the key `parseMergedResponse` answers by. a repo's case is not its identity */
+export const mergedKey = (r: BranchRef): string =>
+  `${`${r.host}/${r.owner}/${r.repo}`.toLowerCase()}#${r.branch}`;
+
+/** a repo per alias, its branches under it, each once. the same refs always get the same aliases */
+function branchesByRepo(refs: readonly BranchRef[]): BranchRef[][] {
+  const repos = new Map<string, BranchRef[]>();
+  for (const r of refs) {
+    const key = `${r.owner}/${r.repo}`.toLowerCase();
+    const list = repos.get(key) ?? [];
+    if (!list.some((x) => x.branch === r.branch)) list.push(r);
+    repos.set(key, list);
+  }
+  return [...repos.values()];
+}
+
+/**
+ * the merged PRs of each branch, in one query for the refs of one host: `r0.b1`. a branch name is quoted by
+ * JSON, which is GraphQL's own string syntax: a ref name may hold a `"`. the caller chunks
+ */
+export function mergedQuery(refs: readonly BranchRef[]): string {
+  const parts = branchesByRepo(refs).map((list, i) => {
+    const first = list[0] as BranchRef;
+    const prs = list.map(
+      (r, j) =>
+        `b${j}: pullRequests(headRefName: ${JSON.stringify(r.branch)}, states: MERGED, ` +
+        `first: ${MERGED_PER_BRANCH}) { nodes { number url headRefOid baseRefName } }`,
+    );
+    return (
+      `r${i}: repository(owner: "${first.owner}", name: "${first.repo}") ` +
+      `{ defaultBranchRef { name } ${prs.join(" ")} }`
+    );
+  });
+  return `query { ${parts.join(" ")} }`;
+}
+
+/**
+ * what came back, by `mergedKey`. a branch with no merged PR answers with an empty list. a repo
+ * github says is not there (a null alias), or has no default branch, has no entry: nothing is
+ * known of its branches. null when stdout has no data at all
+ */
+export function parseMergedResponse(
+  stdout: string,
+  refs: readonly BranchRef[],
+): Map<string, MergedPr[]> | null {
+  const data = dataOf(stdout);
+  if (!data) return null;
+  const out = new Map<string, MergedPr[]>();
+  for (const [i, list] of branchesByRepo(refs).entries()) {
+    const repo = data[`r${i}`];
+    const def =
+      isObject(repo) && isObject(repo.defaultBranchRef) ? repo.defaultBranchRef.name : null;
+    if (!isObject(repo) || typeof def !== "string") continue;
+    for (const [j, r] of list.entries()) {
+      const answer = repo[`b${j}`];
+      if (!isObject(answer) || !Array.isArray(answer.nodes)) continue;
+      const prs: MergedPr[] = [];
+      for (const n of answer.nodes) {
+        if (!isObject(n)) continue;
+        const { number, url, headRefOid, baseRefName } = n;
+        if (
+          typeof number === "number" &&
+          typeof url === "string" &&
+          typeof headRefOid === "string" &&
+          typeof baseRefName === "string"
+        ) {
+          prs.push({ number, url, headRefOid, baseRefName, defaultBranch: def });
+        }
+      }
+      out.set(mergedKey(r), prs);
+    }
+  }
+  return out;
+}
+
 /** the checks of one PR's last commit, for the panel. only the failed ones are kept */
 export function checksQuery(ref: PrRef): string {
   return (

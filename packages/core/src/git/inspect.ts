@@ -37,6 +37,15 @@ export async function listWorktrees(
   return ok(parseWorktreeList(list.stdout));
 }
 
+/** where `origin` points, or undefined: no such remote, or git would not say */
+export async function remoteUrl(
+  dir: string,
+  opts: { gitPath?: string } = {},
+): Promise<string | undefined> {
+  const res = await runGit(["remote", "get-url", "origin"], { cwd: dir, gitPath: opts.gitPath });
+  return res.ok ? outputLines(res.stdout)[0] : undefined;
+}
+
 /**
  * what a folder picker needs before it offers "worktree" next to "reference". only a repository
  * toplevel qualifies: a worktree made from a subdirectory is still the whole repo, which is not
