@@ -101,8 +101,9 @@ function clean(raw: unknown): Settings {
   if (raw.usageMode === "api-equivalent" || raw.usageMode === "actual") {
     s.usageMode = raw.usageMode;
   }
-  // routingAgents is what this was called: read when the new key is not there
-  const agents = cleanEdits(raw.orchestratingAgents ?? raw.routingAgents);
+  // routingAgents is what this was called: read when the new key has nothing usable in it
+  let agents = cleanEdits(raw.orchestratingAgents);
+  if (Object.keys(agents).length === 0) agents = cleanEdits(raw.routingAgents);
   if (Object.keys(agents).length > 0) s.orchestratingAgents = agents;
   if (typeof raw.maxParsedSessions === "number" && raw.maxParsedSessions > 0) {
     s.maxParsedSessions = Math.floor(raw.maxParsedSessions);

@@ -2137,7 +2137,7 @@ export function ChatApp() {
           {s.live && (
             <MenuSwitch
               label="Orchestrating"
-              keys={keysLabel(ORCHESTRATING_KEYS)}
+              keys={readOnly ? undefined : keysLabel(ORCHESTRATING_KEYS)}
               hint={
                 s.orchestratingPending ? (
                   <span className="text-waiting">Starts when claude restarts</span>

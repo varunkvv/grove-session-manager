@@ -1,4 +1,11 @@
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -186,6 +193,34 @@ describe("the orchestrating switches", () => {
         expect(read(root)).toBe(bad);
         expect(s.has(B)).toBe(false);
       }
+    });
+
+    it("reads an empty or whitespace-only orchestrating.json as empty, and writes into it", async () => {
+      for (const blank of ["", "  \n\t\n"]) {
+        const root = tmp();
+        put(root, NEW, blank);
+        const s = await loaded(root);
+        expect(s.has(A)).toBe(false);
+        await s.set(A, true);
+        expect(json(root)[A]).toMatchObject({ on: true });
+        expect((await loaded(root)).has(A)).toBe(true);
+      }
+    });
+
+    it("an empty orchestrating.json still brings routing.json along", async () => {
+      const root = tmp();
+      put(root, NEW, "\n");
+      put(root, OLD, JSON.stringify({ [A]: { at: 1 } }));
+      expect((await loaded(root)).has(A)).toBe(true);
+      expect(json(root)[A]).toEqual({ at: 1, on: true });
+    });
+
+    it("a path that cannot be read as a file is not taken for an empty one", async () => {
+      const root = tmp();
+      mkdirSync(path.join(root, NEW));
+      const s = await loaded(root);
+      await expect(s.set(A, true)).rejects.toMatchObject({ name: "AppError" });
+      expect(readdirSync(path.join(root, NEW))).toEqual([]);
     });
 
     it("does not stop a later write once it is fixed by hand", async () => {

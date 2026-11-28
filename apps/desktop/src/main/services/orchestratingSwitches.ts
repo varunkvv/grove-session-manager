@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { isObject, readJsonGuarded, stringifyLike, writeFileAtomic } from "@grove/core";
 import { AppError } from "../errors.ts";
@@ -100,7 +101,15 @@ export class OrchestratingSwitches {
       }
       return { raw: { ...read.value }, text: read.text, migrated: false };
     }
-    if (read.status === "invalid") {
+    // a file with nothing in it is an empty one, as if it were not there. a file that could not be
+    // read at all is not: that stays untouched
+    const blank =
+      read.status === "invalid" &&
+      (await readFile(this.file, "utf8").then(
+        (t) => t.trim() === "",
+        () => false,
+      ));
+    if (read.status === "invalid" && !blank) {
       throw new AppError(
         "invalid-json",
         `orchestrating.json is not valid JSON and was left untouched: ${read.message}`,

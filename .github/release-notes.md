@@ -14,6 +14,7 @@ Keep in mind:
 - a project's default only applies to chats grove starts. sessions that already exist, ones started in a terminal or the editor, and workers from start_worker are not changed
 - a chat turned off in an on-by-default project stays off
 - grove writes orchestrating.json now and leaves routing.json as it was. an older grove still reads it, as it stood at 1.2
+- with an unreadable routing.json (and no orchestrating.json yet) a switch cannot be saved, and the error says why. fix or remove routing.json and it works
 - saving the agents in 1.2 removes the old routingAgents key from settings.json, so going back to 1.1 shows the shipped agents
 - running chats keep "Routing is on" reminders in earlier turns and get "Orchestrating is on" from the next message
 

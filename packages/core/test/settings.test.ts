@@ -129,6 +129,22 @@ describe("orchestratingAgents", () => {
     expect((await loadSettings(app)).orchestratingAgents).toEqual({ writer: { enabled: true } });
   });
 
+  it("falls back to the old routingAgents key when the new one holds nothing usable", async () => {
+    const app = makeSandbox("grove-settings-");
+    for (const bad of [{}, { nope: 1 }, { Bad: {} }, "text", 3, null]) {
+      writeFileSync(
+        settingsFilePath(app),
+        JSON.stringify({
+          routingAgents: { writer: { enabled: false } },
+          orchestratingAgents: bad,
+        }),
+      );
+      expect((await loadSettings(app)).orchestratingAgents, JSON.stringify(bad)).toEqual({
+        writer: { enabled: false },
+      });
+    }
+  });
+
   it("leaves the old key alone until the agents are saved, then drops it for good", async () => {
     const app = makeSandbox("grove-settings-");
     const file = settingsFilePath(app);

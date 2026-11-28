@@ -1436,10 +1436,13 @@ function buildChatHandlers(deps: Deps, handlers: Handlers): ChatHandlers {
         // from before the first message: a new session in the same place
         to = randomUUID();
         const fresh = { ...at, fresh: true };
-        if (project && deps.combos.byId(project).orchestrating) {
-          await chat
-            .setOrchestrating(to, fresh, true)
-            .catch((e) => log.warn("orchestrating by default:", e));
+        // a project that is gone, or a switch that cannot be written, does not stop the fork
+        try {
+          if (project && deps.combos.byId(project).orchestrating) {
+            await chat.setOrchestrating(to, fresh, true);
+          }
+        } catch (e) {
+          log.warn("orchestrating by default:", e);
         }
         deps.fresh.set(to, { ...(project ? { project } : {}), where: fresh });
       } else {
