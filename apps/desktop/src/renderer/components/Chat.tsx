@@ -17,7 +17,7 @@ import type {
   SessionHit,
 } from "../../shared/ipc.ts";
 import { bytes, fileWord, isImage } from "../logic/attach.ts";
-import { type ChatAction, keysLabel, pressed } from "../logic/chatKeys.ts";
+import { type ChatAction, keysLabel, ORCHESTRATING_KEYS, pressed } from "../logic/chatKeys.ts";
 import { type Walk, walk } from "../logic/history.ts";
 import { textSizeKey } from "../logic/keyboard.ts";
 import { splitModels } from "../logic/models.ts";
@@ -48,6 +48,7 @@ import {
   EFFORT_WORD,
   Icon,
   IconButton,
+  Kbd,
   MCP_WORD,
   McpDot,
   Menu,
@@ -179,6 +180,7 @@ const STYLE_HINT: Record<string, string> = {
 /** a switch row under a toolbar menu's rows: what it is, a line on it, the switch */
 function MenuSwitch({
   label,
+  keys,
   hint,
   testId,
   checked,
@@ -186,6 +188,8 @@ function MenuSwitch({
   ultra,
 }: {
   label: string;
+  /** the key that does the same, as the menu says it */
+  keys?: string;
   hint: ReactNode;
   testId: string;
   checked: boolean;
@@ -195,7 +199,10 @@ function MenuSwitch({
   return (
     <div className="mt-1 flex items-start gap-3 border-t border-line px-2 pt-2.5 pb-1.5">
       <span className="min-w-0 flex-1">
-        <span className="block text-body text-fg">{label}</span>
+        <span className="flex items-center gap-2 text-body text-fg">
+          {label}
+          {keys && <Kbd>{keys}</Kbd>}
+        </span>
         <span className="block text-sm text-fg-4">{hint}</span>
       </span>
       <span className="pt-0.5">
@@ -1063,6 +1070,14 @@ export function ChatApp() {
   /** the last thing claude said in full, for ⇧⌘C */
   const lastAnswer = rows.findLast((r): r is TurnView => r.kind === "turn" && !!r.text)?.text;
 
+  /** the switch in the model menu and ⌘⇧O: claude closes and starts again with the change */
+  const setOrchestrating = (on: boolean) => {
+    restartForOrchestrating.current = true;
+    void api()
+      .chatSetOrchestrating(on)
+      .then((o) => setError(failed(o)));
+  };
+
   /** everything the window does: the palette lists it, the sheet shows its keys, the keys run it */
   const actions: ChatAction[] = [
     {
@@ -1107,6 +1122,14 @@ export function ChatApp() {
           .then((o) =>
             o.ok ? o.value.path && setNote(`Saved to ${o.value.path}`) : setError(o.error.message),
           ),
+    },
+    {
+      id: "orchestrating",
+      group: "Session",
+      label: "Orchestrating on/off",
+      keys: ORCHESTRATING_KEYS,
+      off: !s.live || !!readOnly,
+      run: () => setOrchestrating(!s.orchestrating),
     },
     {
       id: "style",
@@ -2114,6 +2137,7 @@ export function ChatApp() {
           {s.live && (
             <MenuSwitch
               label="Orchestrating"
+              keys={keysLabel(ORCHESTRATING_KEYS)}
               hint={
                 s.orchestratingPending ? (
                   <span className="text-waiting">Starts when claude restarts</span>
@@ -2139,12 +2163,7 @@ export function ChatApp() {
               }
               testId="orchestrating"
               checked={!!s.orchestrating}
-              onChange={(on) => {
-                restartForOrchestrating.current = true;
-                void api()
-                  .chatSetOrchestrating(on)
-                  .then((o) => setError(failed(o)));
-              }}
+              onChange={setOrchestrating}
             />
           )}
           {s.live && s.ultracodeAvailable && (

@@ -947,6 +947,32 @@ test("orchestrating agents: the switch restarts claude with them on its own, and
   await expect(chat.getByTestId("chat-starting")).toHaveCount(0);
 });
 
+test("cmd-shift-O turns orchestrating on and off for the session, and the model menu says so", async () => {
+  const s = seed(true);
+  const { app: electron, page } = await launch(s);
+  await openRow(page, s.id);
+  const chat = await chatWindow(electron, SID);
+  const composer = chat.getByTestId("composer");
+  await composer.press("Meta+Shift+e");
+  const menu = chat.getByTestId("model-menu");
+  const row = menu.getByTestId("orchestrating");
+  await expect(row).toHaveAttribute("aria-checked", "false", { timeout: 15_000 });
+  await expect(menu).toContainText("⇧⌘O");
+  await chat.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  await composer.press("Meta+Shift+o");
+  await expect(chat.getByTestId("orchestrating-chip")).toBeVisible({ timeout: 20_000 });
+  // claude starts again by itself: wait until it is up before the key turns it off
+  await composer.press("Meta+Shift+e");
+  await expect(row).toHaveAttribute("aria-checked", "true", { timeout: 20_000 });
+  await chat.keyboard.press("Escape");
+  await expect(chat.getByTestId("chat-starting")).toHaveCount(0);
+
+  await composer.press("Meta+Shift+o");
+  await expect(chat.getByTestId("orchestrating-chip")).toHaveCount(0, { timeout: 20_000 });
+});
+
 test("older turns show on asking, and the conversation copies or exports as markdown", async () => {
   const fx = makeFixture({ withCompanion: true });
   writeFileSync(path.join(fx.root, "settings.json"), JSON.stringify({ chat: true }));
