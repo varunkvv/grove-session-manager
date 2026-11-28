@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, readFile, rmdir, stat, unlink } from "node:fs/pr
 import path from "node:path";
 import { targetDirFor } from "../combos/schema.ts";
 import { mapLimit } from "../fsx.ts";
+import type { MergedPr } from "../github/prs.ts";
 import { pathRelation, realpathLoose, samePath } from "../paths.ts";
 import type {
   BranchSpec,
@@ -624,4 +625,27 @@ export async function taskWorktrees(
   }
   const inThere = failed.length > 0 && (await readdir(dir).catch(() => [])).length > 0;
   return { folders, unchecked: inThere ? failed : [] };
+}
+
+/**
+ * whether a task worktree may go, from what git says of it and what github says of its branch.
+ * the first match wins and anything unknown is kept. it goes only when a PR github merged ended on
+ * exactly the commit the worktree is at: that covers a squash merge, which never makes the branch
+ * an ancestor of main, and leaves nothing local out of what was merged. `merged` is undefined
+ * when github was not asked or did not answer
+ */
+export function taskVerdict(
+  status: FolderStatus,
+  merged: readonly MergedPr[] | undefined,
+): { keep: string } | { merged: MergedPr } {
+  if (status.state !== "ok") return { keep: status.message ?? "not a worktree git lists" };
+  if (status.locked) return { keep: "locked" };
+  if (status.detached || !status.branch) return { keep: "no branch" };
+  if (status.dirty === undefined) return { keep: "could not check for changes" };
+  if (status.dirty) return { keep: "uncommitted changes" };
+  if (!merged) return { keep: "could not ask github" };
+  const [first] = merged;
+  if (!first) return { keep: "no merged PR" };
+  const same = merged.find((pr) => pr.headRefOid === status.head);
+  return same ? { merged: same } : { keep: `HEAD is not what #${first.number} merged` };
 }
