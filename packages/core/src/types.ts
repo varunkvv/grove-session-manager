@@ -122,6 +122,8 @@ export interface Combo {
   /** what a new session in it starts on: a `claude --model` alias and a `--effort`. absent: claude's own */
   model?: string;
   effort?: string;
+  /** chats grove starts in it have orchestrating on. only ever `true`, like `archived` */
+  orchestrating?: true;
   folders: ComboFolder[];
   [extra: string]: unknown;
 }

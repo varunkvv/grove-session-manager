@@ -10,6 +10,8 @@ export interface CleanDraft {
   note?: string;
   model?: ModelChoice;
   effort?: EffortChoice;
+  /** chats grove starts in it have orchestrating on. only ever `true` */
+  orchestrating?: true;
   folders: ComboFolder[];
 }
 
@@ -86,6 +88,7 @@ export async function parseDraft(
       name: raw.name.trim(),
       ...(note ? { note } : {}),
       ...start,
+      ...(raw.orchestrating === true ? { orchestrating: true as const } : {}),
       folders,
     },
     problems,

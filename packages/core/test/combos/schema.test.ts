@@ -121,6 +121,23 @@ describe("combo model", () => {
     expect(combos[0]).toMatchObject({ prefix: "AWAY", colour: "teal" });
   });
 
+  it("orchestrating is kept only when it is true", () => {
+    const { combos, problems } = normalizeCombosFile(
+      {
+        combos: [
+          { name: "on", orchestrating: true, folders: [] },
+          { name: "said-no", orchestrating: false, folders: [] },
+          { name: "said-yes", orchestrating: "yes", folders: [] },
+          { name: "plain", folders: [] },
+        ],
+      },
+      APP,
+    );
+    expect(problems).toEqual([]);
+    expect(combos.map((c) => c.orchestrating)).toEqual([true, undefined, undefined, undefined]);
+    expect(combos.map((c) => "orchestrating" in c)).toEqual([true, false, false, false]);
+  });
+
   it("a project's model and effort stay as words, and anything else is dropped", () => {
     const { combos, problems } = normalizeCombosFile(
       {

@@ -314,6 +314,19 @@ describe("drafts from the renderer", () => {
     expect(problems.join(" ")).toContain("does not exist");
   });
 
+  it("orchestrating by default is true or absent", async () => {
+    for (const [given, kept] of [
+      [true, true],
+      [false, undefined],
+      ["yes", undefined],
+      [undefined, undefined],
+    ] as const) {
+      const { draft } = await parseDraft({ name: "p", orchestrating: given, folders: [] });
+      expect(draft?.orchestrating).toBe(kept);
+      expect(draft ? "orchestrating" in draft : null).toBe(kept === true);
+    }
+  });
+
   it("junk never becomes a project", async () => {
     for (const junk of [null, 3, "x", {}, { name: "x" }, { folders: [] }]) {
       expect(await parseDraft(junk)).toEqual({
@@ -381,6 +394,14 @@ describe("combo views", () => {
     );
     expect(view.status).toBe("unknown");
     expect(view.folders[0]?.state).toBe("unknown");
+  });
+
+  it("says a project starts its chats with orchestrating on only when it does", () => {
+    const at = "/ws/prod-debug/prod-debug.code-workspace";
+    expect(buildComboView({ ...combo([]), orchestrating: true }, undefined, at).orchestrating).toBe(
+      true,
+    );
+    expect(buildComboView(combo([]), undefined, at)).not.toHaveProperty("orchestrating");
   });
 
   it("one repo can be in a combo twice under different names", () => {

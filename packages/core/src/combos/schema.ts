@@ -104,6 +104,7 @@ export function normalizeCombosFile(
     delete (combo as Record<string, unknown>).longWork;
     // put away or not: `true` is the one value that means anything
     if (item.archived !== true) delete combo.archived;
+    if (item.orchestrating !== true) delete combo.orchestrating;
     // a word claude takes as one argument. which words it takes is the app's to say
     for (const k of ["model", "effort"] as const)
       if (typeof item[k] !== "string" || !/^[a-z0-9][a-z0-9.-]{0,39}$/.test(item[k]))

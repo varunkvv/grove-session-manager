@@ -287,6 +287,8 @@ export interface ProjectView {
   /** what its new sessions start on. absent: claude's own default */
   model?: ModelChoice;
   effort?: EffortChoice;
+  /** its chats start with orchestrating on */
+  orchestrating?: true;
 }
 
 /**
@@ -452,6 +454,7 @@ export interface ProjectDraft {
   /** absent: claude's own default */
   model?: ModelChoice;
   effort?: EffortChoice;
+  orchestrating?: true;
   folders: FolderDraft[];
 }
 

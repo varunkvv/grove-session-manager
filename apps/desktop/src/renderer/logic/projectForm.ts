@@ -26,6 +26,8 @@ export interface Form {
   /** what its new sessions start on. "": claude's own default */
   model: ModelChoice | "";
   effort: EffortChoice | "";
+  /** its chats start with orchestrating on */
+  orchestrating: boolean;
   repos: Repo[];
 }
 
@@ -63,6 +65,7 @@ export function draftOf(form: Form): ProjectDraft {
     note: form.goal.trim() || undefined,
     ...(form.model ? { model: form.model } : {}),
     ...(form.effort ? { effort: form.effort } : {}),
+    ...(form.orchestrating ? { orchestrating: true as const } : {}),
     folders: form.repos.map((r) => {
       if (r.mode === "reference") return { path: r.path, mode: "reference" };
       const branch: BranchSpec =

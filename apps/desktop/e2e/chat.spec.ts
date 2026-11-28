@@ -69,10 +69,10 @@ test.afterEach(async () => {
   await app?.close();
 });
 
-function seed(chat: boolean) {
+function seed(chat: boolean, project: Record<string, unknown> = {}) {
   const fx = makeFixture({ withCompanion: true });
   if (chat) writeFileSync(path.join(fx.root, "settings.json"), JSON.stringify({ chat: true }));
-  const { id, root } = writeProject(fx, { name: "chat-trial" });
+  const { id, root } = writeProject(fx, { name: "chat-trial", ...project });
   const file = writeSession(fx, {
     cwd: root,
     sessionId: SID,
@@ -2097,6 +2097,36 @@ test("cmd-N starts a new session in grove chat, and cmd-shift-N is a new project
   await page.keyboard.press("Meta+Shift+n");
   await expect(page.getByTestId("project-form")).toBeVisible();
   expect(readExecLog(s.fx)).toEqual([]);
+});
+
+test("cmd-N in a project that orchestrates by default starts the chat with it on", async () => {
+  const s = seed(true, { orchestrating: true });
+  const { app: electron, page } = await launch(s);
+  await page.locator(`[data-testid="project-item"][data-id="${s.id}"]`).click();
+  await page.keyboard.press("Meta+n");
+  let chat: Page | undefined;
+  await waitFor(async () => {
+    for (const p of electron.windows()) {
+      if (p.url().includes("#/chat") && (await p.getByTestId("chat-fresh").count())) {
+        chat = p;
+        return true;
+      }
+    }
+    return false;
+  }, 15_000);
+  const c = chat as Page;
+  await expect(c.getByTestId("orchestrating-chip")).toBeVisible({ timeout: 15_000 });
+  await c.getByTestId("composer").press("Meta+Shift+e");
+  const menu = c.getByTestId("model-menu");
+  await expect(menu.getByTestId("orchestrating")).toHaveAttribute("aria-checked", "true", {
+    timeout: 15_000,
+  });
+  // a chat's own switch still changes it
+  await menu.getByTestId("orchestrating").click();
+  await expect(menu.getByTestId("orchestrating")).toHaveAttribute("aria-checked", "false", {
+    timeout: 20_000,
+  });
+  await expect(c.getByTestId("orchestrating-chip")).toHaveCount(0);
 });
 
 test("chat windows follow the appearance, cascade from the last one, and open at the size it was left", async () => {

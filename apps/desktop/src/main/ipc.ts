@@ -480,15 +480,20 @@ function buildHandlers(deps: Deps): Handlers {
       }
       // the id is grove's from the start, so the window has its session before claude is up
       const id = randomUUID();
-      deps.fresh.set(id, {
-        project,
-        where: {
-          cwd: combo.root,
-          dirs: workspaceFolders(combo).slice(1),
-          fresh: true,
-          ...startDefaults(combo),
-        },
-      });
+      const where: ChatWhere = {
+        cwd: combo.root,
+        dirs: workspaceFolders(combo).slice(1),
+        fresh: true,
+        ...startDefaults(combo),
+      };
+      // written before the window opens: it starts claude at once, and claude starts with it. a
+      // file that cannot be written is not worth a chat that does not open: it starts with it off
+      if (combo.orchestrating) {
+        await deps.chat
+          .setOrchestrating(id, where, true)
+          .catch((e) => log.warn("orchestrating by default:", e));
+      }
+      deps.fresh.set(id, { project, where });
       deps.chatWindows.open(id);
     },
 
@@ -1430,7 +1435,13 @@ function buildChatHandlers(deps: Deps, handlers: Handlers): ChatHandlers {
       if (upTo === null) {
         // from before the first message: a new session in the same place
         to = randomUUID();
-        deps.fresh.set(to, { ...(project ? { project } : {}), where: { ...at, fresh: true } });
+        const fresh = { ...at, fresh: true };
+        if (project && deps.combos.byId(project).orchestrating) {
+          await chat
+            .setOrchestrating(to, fresh, true)
+            .catch((e) => log.warn("orchestrating by default:", e));
+        }
+        deps.fresh.set(to, { ...(project ? { project } : {}), where: fresh });
       } else {
         const { forkSession } = await import("@anthropic-ai/claude-agent-sdk");
         // its own transcript, next to this one's: it resumes like any session
