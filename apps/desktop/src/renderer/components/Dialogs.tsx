@@ -7,6 +7,7 @@ import {
 } from "@grove/core/pure";
 import { useEffect, useState } from "react";
 import { type AppSettings, DEFAULT_SUMMON_KEY } from "../../shared/ipc.ts";
+import { TEARDOWN_WORD } from "../../shared/teardown.ts";
 import { acceleratorOf, keyLabel } from "../logic/keys.ts";
 import { archiveProject, startAgent } from "../state/actions.ts";
 import { useStore } from "../state/store.ts";
@@ -18,14 +19,6 @@ const KEEP_WARM_HOURS = [0, 1, 2, 3, 4, 6] as const;
 function baseName(p: string): string {
   return p.split("/").filter(Boolean).pop() ?? p;
 }
-
-const OUTCOME: Record<TeardownOutcome["action"], string> = {
-  removed: "Removed",
-  "skipped-dirty": "Kept - it has uncommitted changes",
-  "skipped-locked": "Kept - the worktree is locked",
-  untouched: "Left alone",
-  failed: "Could not be removed",
-};
 
 export function DeleteProjectDialog() {
   const dialog = useStore((s) => s.dialog);
@@ -118,7 +111,7 @@ export function DeleteProjectDialog() {
             <ul className="mt-1 text-danger">
               {remaining.map((r) => (
                 <li key={r.target}>
-                  {baseName(r.target)} - {OUTCOME[r.action].toLowerCase()}
+                  {baseName(r.target)} - {TEARDOWN_WORD[r.action].toLowerCase()}
                 </li>
               ))}
             </ul>

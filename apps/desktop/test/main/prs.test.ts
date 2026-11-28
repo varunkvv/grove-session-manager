@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { BranchRef } from "@grove/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeRun } from "../../src/main/services/background.ts";
 import {
@@ -37,7 +38,7 @@ const answer = (prs: Record<string, unknown>): ClaudeRun => ({
 
 type Reply = (args: readonly string[]) => ClaudeRun;
 
-function setup(o: { reply: Reply; want?: PrWant[]; visible?: boolean }) {
+function setup(o: { reply: Reply; want?: PrWant[]; visible?: boolean; enabled?: boolean }) {
   const calls: string[][] = [];
   let now = 1_000_000;
   let want = o.want ?? [{ url: A, working: false }];
@@ -47,7 +48,7 @@ function setup(o: { reply: Reply; want?: PrWant[]; visible?: boolean }) {
     stateFile: path.join(dir, "prs.json"),
     ghBin: async () => "gh",
     env: async () => ({}),
-    enabled: () => true,
+    enabled: () => o.enabled ?? true,
     visible: () => o.visible ?? true,
     wanted: () => want,
     onChange: () => changes.push(now),
@@ -322,5 +323,83 @@ describe("the PR pane's ask", () => {
     await t.prs.info(A);
     expect(t.graphql().filter((c) => c[3]?.includes("baseRefName"))).toHaveLength(2);
     expect(await t.prs.info("https://github.com/evil/repo/pull/9")).toBeNull();
+  });
+});
+
+describe("the merged PRs of branches", () => {
+  const ref = (branch: string, host = "github.com"): BranchRef => ({
+    host,
+    owner: "o",
+    repo: "r",
+    branch,
+  });
+  const key = (r: BranchRef) => `${r.host}/o/r#${r.branch}`;
+  const merged = (n: number) => ({
+    nodes: [{ number: n, url: `https://github.com/o/r/pull/${n}`, headRefOid: "abc" }],
+  });
+  // every branch in the query answers merged as PR 7
+  const everyOne: Reply = (args) => {
+    const n = (args[3]?.match(/headRefName/g) ?? []).length;
+    const repo = Object.fromEntries(Array.from({ length: n }, (_, i) => [`b${i}`, merged(7)]));
+    return { code: 0, stdout: JSON.stringify({ data: { r0: repo } }), stderr: "" };
+  };
+
+  it("asks one query per twenty branches, and gives each branch its own answer", async () => {
+    const t = setup({ reply: everyOne });
+    const refs = Array.from({ length: 25 }, (_, i) => ref(`b${i}`));
+    const found = await t.prs.mergedHeads(refs);
+    expect(t.graphql()).toHaveLength(2);
+    expect(found?.size).toBe(25);
+    expect(found?.get(key(ref("b24")))).toEqual([
+      { number: 7, url: "https://github.com/o/r/pull/7", headRefOid: "abc" },
+    ]);
+  });
+
+  it("asks fresh each time and writes nothing to the PR state", async () => {
+    const t = setup({ reply: everyOne });
+    await t.prs.mergedHeads([ref("a")]);
+    await t.prs.mergedHeads([ref("a")]);
+    expect(t.graphql()).toHaveLength(2);
+    expect(t.changes).toEqual([]);
+    expect(t.prs.get("https://github.com/o/r/pull/7")).toBeUndefined();
+  });
+
+  it("never asks a host gh is not logged in to: its branches have no entry", async () => {
+    const t = setup({ reply: everyOne });
+    const found = await t.prs.mergedHeads([ref("a"), ref("b", "git.corp.io")]);
+    expect(t.graphql()).toHaveLength(1);
+    expect(found?.has(key(ref("a")))).toBe(true);
+    expect(found?.has(key(ref("b", "git.corp.io")))).toBe(false);
+  });
+
+  it("a chunk that did not answer leaves its branches out and the others in", async () => {
+    let n = 0;
+    const t = setup({
+      reply: (args) => (++n === 1 ? { code: 1, stdout: "", stderr: "HTTP 502" } : everyOne(args)),
+    });
+    const refs = Array.from({ length: 21 }, (_, i) => ref(`b${i}`));
+    const found = await t.prs.mergedHeads(refs);
+    expect(t.graphql()).toHaveLength(2);
+    expect([...(found?.keys() ?? [])]).toEqual([key(ref("b20"))]);
+  });
+
+  it("is null with no run at all while gh is disabled, as in a test root", async () => {
+    const t = setup({ reply: everyOne, enabled: false });
+    expect(await t.prs.mergedHeads([ref("a")])).toBeNull();
+    expect(t.calls).toEqual([]);
+  });
+
+  it("is null once logged out, and does not ask again until focus looks again", async () => {
+    const t = setup({ reply: () => ({ code: 4, stdout: "", stderr: "gh auth login" }) });
+    expect(await t.prs.mergedHeads([ref("a")])).toBeNull();
+    const runs = t.calls.length;
+    expect(await t.prs.mergedHeads([ref("a")])).toBeNull();
+    expect(t.calls).toHaveLength(runs);
+  });
+
+  it("asks nothing for no branches", async () => {
+    const t = setup({ reply: everyOne });
+    expect(await t.prs.mergedHeads([])).toEqual(new Map());
+    expect(t.calls).toEqual([]);
   });
 });
