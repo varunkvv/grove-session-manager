@@ -17,12 +17,12 @@ import type {
   SessionHit,
 } from "../../shared/ipc.ts";
 import { bytes, fileWord, isImage } from "../logic/attach.ts";
-import { type ChatAction, keysLabel, pressed } from "../logic/chatKeys.ts";
+import { type ChatAction, keysLabel, ORCHESTRATING_KEYS, pressed } from "../logic/chatKeys.ts";
 import { type Walk, walk } from "../logic/history.ts";
 import { textSizeKey } from "../logic/keyboard.ts";
 import { splitModels } from "../logic/models.ts";
+import { enabledCount } from "../logic/orchestrating.ts";
 import { outputsKey } from "../logic/outputs.ts";
-import { enabledCount } from "../logic/routing.ts";
 import { queuedRows, type SessionState, same, stateOf } from "../logic/views.ts";
 import { applyAppearance } from "../state/appearance.ts";
 import { ChatScopeContext } from "../state/chatScope.ts";
@@ -35,8 +35,8 @@ import { FileList, FilesFold, OutputCards, Viewer } from "./Files.tsx";
 import { FindBar } from "./Find.tsx";
 import { Clock, LiveLine } from "./Live.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { OrchestratingPane } from "./Orchestrating.tsx";
 import { OutputsPane } from "./Outputs.tsx";
-import { RoutingPane } from "./Routing.tsx";
 import { QUIET, QueuedRows, Turn } from "./SessionPanel.tsx";
 import { useSuggest } from "./Suggest.tsx";
 import {
@@ -48,15 +48,16 @@ import {
   EFFORT_WORD,
   Icon,
   IconButton,
+  Kbd,
   MCP_WORD,
   McpDot,
   Menu,
   MODE_HINT,
   MODE_WORD,
   ModeDot,
+  OrchestratingChip,
   Overlay,
   ProjectMark,
-  RoutingChip,
   Segmented,
   SendButton,
   SidePane,
@@ -179,6 +180,7 @@ const STYLE_HINT: Record<string, string> = {
 /** a switch row under a toolbar menu's rows: what it is, a line on it, the switch */
 function MenuSwitch({
   label,
+  keys,
   hint,
   testId,
   checked,
@@ -186,6 +188,8 @@ function MenuSwitch({
   ultra,
 }: {
   label: string;
+  /** the key that does the same, as the menu says it */
+  keys?: string;
   hint: ReactNode;
   testId: string;
   checked: boolean;
@@ -195,7 +199,10 @@ function MenuSwitch({
   return (
     <div className="mt-1 flex items-start gap-3 border-t border-line px-2 pt-2.5 pb-1.5">
       <span className="min-w-0 flex-1">
-        <span className="block text-body text-fg">{label}</span>
+        <span className="flex items-center gap-2 text-body text-fg">
+          {label}
+          {keys && <Kbd>{keys}</Kbd>}
+        </span>
         <span className="block text-sm text-fg-4">{hint}</span>
       </span>
       <span className="pt-0.5">
@@ -390,13 +397,13 @@ export function ChatApp() {
     | { kind: "agents"; agent?: string; call?: string }
     | { kind: "outputs" }
     | { kind: "tasks" }
-    /** the routing agents, listed and edited */
-    | { kind: "routing" }
+    /** the orchestrating agents, listed and edited */
+    | { kind: "orchestrating" }
     | null
   >(null);
-  /** the routing agents on, for the model menu: the edits are in the settings */
-  const routingEdits = useStore((st) => st.settings?.routingAgents);
-  const routingOn = enabledCount(listAgents(routingEdits));
+  /** the orchestrating agents on, for the model menu: the edits are in the settings */
+  const orchestratingEdits = useStore((st) => st.settings?.orchestratingAgents);
+  const orchestratingOn = enabledCount(listAgents(orchestratingEdits));
   /** every agent of the session, read when the agents pane is open */
   const [agents, setAgents] = useState<ChatAgent[]>();
   /** the session's files, as the markdown links them. read again when the transcript moves */
@@ -433,17 +440,17 @@ export function ChatApp() {
   const warmed = useRef(false);
   const [error, setError] = useState<string>();
   /**
-   * a routing switch closes claude, and this window starts it again with the new agents. main
+   * an orchestrating switch closes claude, and this window starts it again with the new agents. main
    * answers a warm with where the session runs, so one with no transcript yet starts as it did
    * the first time. without this the menu sat on "Starting Claude…" until the next message
    */
-  const restartForRouting = useRef(false);
+  const restartForOrchestrating = useRef(false);
   const seen = status ?? (target ? target.status : undefined);
-  const gone = seen && !seen.live && !seen.starting && !seen.running && !seen.routingPending;
+  const gone = seen && !seen.live && !seen.starting && !seen.running && !seen.orchestratingPending;
   const readOnlyNow = target ? target.readOnly : true;
   useEffect(() => {
-    if (!restartForRouting.current || readOnlyNow || !gone) return;
-    restartForRouting.current = false;
+    if (!restartForOrchestrating.current || readOnlyNow || !gone) return;
+    restartForOrchestrating.current = false;
     warmed.current = true;
     void api()
       .chatWarm()
@@ -1063,6 +1070,14 @@ export function ChatApp() {
   /** the last thing claude said in full, for ⇧⌘C */
   const lastAnswer = rows.findLast((r): r is TurnView => r.kind === "turn" && !!r.text)?.text;
 
+  /** the switch in the model menu and ⌘⇧O: claude closes and starts again with the change */
+  const setOrchestrating = (on: boolean) => {
+    restartForOrchestrating.current = true;
+    void api()
+      .chatSetOrchestrating(on)
+      .then((o) => setError(failed(o)));
+  };
+
   /** everything the window does: the palette lists it, the sheet shows its keys, the keys run it */
   const actions: ChatAction[] = [
     {
@@ -1107,6 +1122,14 @@ export function ChatApp() {
           .then((o) =>
             o.ok ? o.value.path && setNote(`Saved to ${o.value.path}`) : setError(o.error.message),
           ),
+    },
+    {
+      id: "orchestrating",
+      group: "Session",
+      label: "Orchestrating on/off",
+      keys: ORCHESTRATING_KEYS,
+      off: !s.live || !!readOnly,
+      run: () => setOrchestrating(!s.orchestrating),
     },
     {
       id: "style",
@@ -1238,10 +1261,10 @@ export function ChatApp() {
       run: () => toggle("files"),
     },
     {
-      id: "routing",
+      id: "orchestrating-agents",
       group: "View",
-      label: "Routing agents…",
-      run: () => setPane({ kind: "routing" }),
+      label: "Orchestrating agents…",
+      run: () => setPane({ kind: "orchestrating" }),
     },
     {
       id: "agents",
@@ -1808,7 +1831,7 @@ export function ChatApp() {
                         <Icon name="chevron" size={9} className="rotate-90" faint />
                       </ToolbarButton>
                       {s.ultracode && <UltraChip />}
-                      {s.routing && <RoutingChip pending={s.routingPending} />}
+                      {s.orchestrating && <OrchestratingChip pending={s.orchestratingPending} />}
                       <span className="flex-1" />
                       {/* a usage limit close or hit: the one time it is worth a word */}
                       {s.limit && (
@@ -1923,7 +1946,7 @@ export function ChatApp() {
               />
             </SidePane>
           )}
-          {pane?.kind === "routing" && <RoutingPane onClose={() => setPane(null)} />}
+          {pane?.kind === "orchestrating" && <OrchestratingPane onClose={() => setPane(null)} />}
           {pane?.kind === "agents" && (
             <SidePane
               key={shownAgent ? "viewer" : "list"}
@@ -2113,21 +2136,22 @@ export function ChatApp() {
           )}
           {s.live && (
             <MenuSwitch
-              label="Routing agents"
+              label="Orchestrating"
+              keys={readOnly ? undefined : keysLabel(ORCHESTRATING_KEYS)}
               hint={
-                s.routingPending ? (
+                s.orchestratingPending ? (
                   <span className="text-waiting">Starts when claude restarts</span>
-                ) : s.routing ? (
+                ) : s.orchestrating ? (
                   <>
-                    {routingOn} {routingOn === 1 ? "agent" : "agents"} on
+                    {orchestratingOn} {orchestratingOn === 1 ? "agent" : "agents"} on
                     {" · "}
                     <button
                       type="button"
                       className="no-drag fade text-fg-3 hover:text-fg hover:underline"
-                      data-testid="routing-edit"
+                      data-testid="orchestrating-edit"
                       onClick={() => {
                         closeMenu();
-                        setPane({ kind: "routing" });
+                        setPane({ kind: "orchestrating" });
                       }}
                     >
                       edit
@@ -2137,14 +2161,9 @@ export function ChatApp() {
                   "Sends small jobs to cheaper models"
                 )
               }
-              testId="routing"
-              checked={!!s.routing}
-              onChange={(on) => {
-                restartForRouting.current = true;
-                void api()
-                  .chatSetRouting(on)
-                  .then((o) => setError(failed(o)));
-              }}
+              testId="orchestrating"
+              checked={!!s.orchestrating}
+              onChange={setOrchestrating}
             />
           )}
           {s.live && s.ultracodeAvailable && (

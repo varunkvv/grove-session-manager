@@ -341,7 +341,7 @@ describe("grove chat's host", () => {
     await expect(s.host.setUltracode(SESSION, s.where, true)).rejects.toThrow("does not take");
   });
 
-  describe("routing agents", () => {
+  describe("orchestrating agents", () => {
     type Init = {
       agents?: Record<string, Record<string, unknown>>;
       appendSystemPrompt?: string;
@@ -359,7 +359,7 @@ describe("grove chat's host", () => {
       expect(inits(s)).toHaveLength(1);
       expect(inits(s)[0]).not.toHaveProperty("agents");
       expect(inits(s)[0]).not.toHaveProperty("appendSystemPrompt");
-      expect(s.host.status(SESSION).routing).toBeUndefined();
+      expect(s.host.status(SESSION).orchestrating).toBeUndefined();
     });
 
     describe("workers", () => {
@@ -374,7 +374,7 @@ describe("grove chat's host", () => {
           undefined,
           {},
           {
-            routingOn: (id) => id === SESSION,
+            orchestratingOn: (id) => id === SESSION,
             workerServer: async (id, agents) => {
               made.push({ id: id(), agents: Object.keys(agents) });
               return createSdkMcpServer({ name: "workers", tools: [] });
@@ -409,21 +409,21 @@ describe("grove chat's host", () => {
         argv !== undefined &&
         !argv.some((a) => a.startsWith("--allowedTools") || a.startsWith("--mcp-config"));
 
-      it("are not there when routing is off, and come and go with the switch", async () => {
-        const { s, made } = await workerSetup({ routingOn: () => false });
+      it("are not there when orchestrating is off, and come and go with the switch", async () => {
+        const { s, made } = await workerSetup({ orchestratingOn: () => false });
         await s.host.warm(SESSION, s.where);
         const init = inits(s)[0] as Init & { sdkMcpServers?: string[] };
         expect(init.sdkMcpServers).toBeUndefined();
         expect(init).not.toHaveProperty("agents");
-        // routing off: no mcpServers and no allowedTools in the launch options at all
+        // orchestrating off: no mcpServers and no allowedTools in the launch options at all
         expect(noWorkers(argvs(s)[0])).toBe(true);
         expect(made).toHaveLength(0);
-        await s.host.setRouting(SESSION, s.where, true);
+        await s.host.setOrchestrating(SESSION, s.where, true);
         await until(() => !s.host.status(SESSION).live, "claude to close");
         await s.host.warm(SESSION, s.where);
         const on = inits(s).at(-1) as Init & { sdkMcpServers?: string[] };
         expect(on.sdkMcpServers).toEqual(["workers"]);
-        await s.host.setRouting(SESSION, s.where, false);
+        await s.host.setOrchestrating(SESSION, s.where, false);
         await until(() => !s.host.status(SESSION).live, "claude to close again");
         await s.host.warm(SESSION, s.where);
         const off = inits(s).at(-1) as Init & { sdkMcpServers?: string[] };
@@ -433,17 +433,17 @@ describe("grove chat's host", () => {
       });
 
       it("the cache keeper's fork is built from the same options with a fresh server", async () => {
-        // a turn first, with routing off: a routing send carries the role reminder, which the
+        // a turn first, with orchestrating off: an orchestrating send carries the role reminder, which the
         // recording does not know. then on, and a claude started with the workers
-        let routing = false;
-        const { s, made } = await workerSetup({ routingOn: () => routing });
+        let orchestrating = false;
+        const { s, made } = await workerSetup({ orchestratingOn: () => orchestrating });
         await s.host.send(SESSION, s.where, COUNT);
         await until(() => s.host.text(SESSION).length > 0, "the count");
         await s.host.interrupt(SESSION);
         await turnEnded(s);
         await until(() => s.host.status(SESSION).context, "the context");
-        routing = true;
-        await s.host.setRouting(SESSION, s.where, true);
+        orchestrating = true;
+        await s.host.setOrchestrating(SESSION, s.where, true);
         await until(() => !s.host.status(SESSION).live, "claude to close");
         await s.host.warm(SESSION, s.where);
         s.host.attach(SESSION, s.window);
@@ -475,14 +475,14 @@ describe("grove chat's host", () => {
         undefined,
         {},
         {
-          routingAgents: () => ({
+          orchestratingAgents: () => ({
             writer: { enabled: false },
             explore: { model: "sonnet" },
             mine: { description: "my own", model: "haiku", effort: "medium", prompt: "do it" },
           }),
         },
       );
-      await s.host.setRouting(SESSION, s.where, true);
+      await s.host.setOrchestrating(SESSION, s.where, true);
       await s.host.warm(SESSION, s.where);
       const agents = inits(s)[0]?.agents ?? {};
       expect(Object.keys(agents)).toHaveLength(21);
@@ -495,7 +495,7 @@ describe("grove chat's host", () => {
         effort: "medium",
         prompt: "do it",
       });
-      expect(s.host.status(SESSION)).toMatchObject({ routing: true });
+      expect(s.host.status(SESSION)).toMatchObject({ orchestrating: true });
     });
 
     it("are on from the start when the switch was left on, and written down when it changes", async () => {
@@ -507,18 +507,18 @@ describe("grove chat's host", () => {
         undefined,
         {},
         {
-          routingOn: (id) => id === SESSION,
-          saveRouting: async (id, on) => {
+          orchestratingOn: (id) => id === SESSION,
+          saveOrchestrating: async (id, on) => {
             saved.push([id, on]);
           },
         },
       );
-      expect(s.host.status(SESSION)).toMatchObject({ routing: true });
+      expect(s.host.status(SESSION)).toMatchObject({ orchestrating: true });
       await s.host.warm(SESSION, s.where);
       expect(Object.keys(inits(s)[0]?.agents ?? {})).toHaveLength(21);
       expect(inits(s)[0]?.appendSystemPrompt).toContain("You are the orchestrator");
-      await s.host.setRouting(SESSION, s.where, false);
-      await s.host.setRouting(SESSION, s.where, true);
+      await s.host.setOrchestrating(SESSION, s.where, false);
+      await s.host.setOrchestrating(SESSION, s.where, true);
       expect(saved).toEqual([
         [SESSION, false],
         [SESSION, true],
@@ -528,12 +528,12 @@ describe("grove chat's host", () => {
     it("restart an idle claude with them when switched on, and again without when off", async () => {
       const s = setup();
       await s.host.warm(SESSION, s.where);
-      await s.host.setRouting(SESSION, s.where, true);
+      await s.host.setOrchestrating(SESSION, s.where, true);
       await until(() => !s.host.status(SESSION).live, "claude to close");
       await s.host.warm(SESSION, s.where);
       expect(inits(s)).toHaveLength(2);
       expect(Object.keys(inits(s)[1]?.agents ?? {})).toHaveLength(21);
-      await s.host.setRouting(SESSION, s.where, false);
+      await s.host.setOrchestrating(SESSION, s.where, false);
       await until(() => !s.host.status(SESSION).live, "claude to close again");
       await s.host.warm(SESSION, s.where);
       expect(inits(s)).toHaveLength(3);
@@ -545,48 +545,51 @@ describe("grove chat's host", () => {
       const s = setup();
       await s.host.send(SESSION, s.where, COUNT);
       await until(() => s.host.status(SESSION).running, "the turn to start");
-      await s.host.setRouting(SESSION, s.where, true);
-      expect(s.host.status(SESSION)).toMatchObject({ routing: true, routingPending: true });
+      await s.host.setOrchestrating(SESSION, s.where, true);
+      expect(s.host.status(SESSION)).toMatchObject({
+        orchestrating: true,
+        orchestratingPending: true,
+      });
       // still going: the recording waits for an interrupt, so the switch has not closed it
       await new Promise((r) => setTimeout(r, 100));
       expect(s.host.status(SESSION).live).toBe(true);
       await s.host.interrupt(SESSION);
       await until(() => !s.host.status(SESSION).running, "the turn to end");
       await until(() => !s.host.status(SESSION).live, "claude to close after the turn");
-      expect(s.host.status(SESSION).routingPending).toBe(false);
+      expect(s.host.status(SESSION).orchestratingPending).toBe(false);
     });
 
     it("keep a message queued behind the turn: claude closes only once it has been answered", async () => {
       const s = setup();
       await s.host.send(SESSION, s.where, COUNT);
       await until(() => s.host.status(SESSION).running, "the turn to start");
-      await s.host.setRouting(SESSION, s.where, true);
+      await s.host.setOrchestrating(SESSION, s.where, true);
       await s.host.send(SESSION, s.where, HELLO);
       expect(s.host.status(SESSION).queued).toHaveLength(1);
       await s.host.interrupt(SESSION);
       await until(() => !s.host.status(SESSION).live, "claude to close after both turns");
       // the queued message went to claude before it closed
       expect(JSON.stringify(s.log())).toContain(HELLO);
-      expect(s.host.status(SESSION).routingPending).toBe(false);
+      expect(s.host.status(SESSION).orchestratingPending).toBe(false);
     });
 
     it("do not restart for a switch that was put back before the turn ended", async () => {
       const s = setup();
       await s.host.send(SESSION, s.where, COUNT);
       await until(() => s.host.status(SESSION).running, "the turn to start");
-      await s.host.setRouting(SESSION, s.where, true);
-      await s.host.setRouting(SESSION, s.where, false);
+      await s.host.setOrchestrating(SESSION, s.where, true);
+      await s.host.setOrchestrating(SESSION, s.where, false);
       await s.host.interrupt(SESSION);
       await until(() => !s.host.status(SESSION).running, "the turn to end");
       await new Promise((r) => setTimeout(r, 100));
-      expect(s.host.status(SESSION)).toMatchObject({ live: true, routingPending: false });
+      expect(s.host.status(SESSION)).toMatchObject({ live: true, orchestratingPending: false });
       expect(inits(s)).toHaveLength(1);
     });
 
     it("do nothing when the switch is already where it is asked to be", async () => {
       const s = setup();
       await s.host.warm(SESSION, s.where);
-      await s.host.setRouting(SESSION, s.where, false);
+      await s.host.setOrchestrating(SESSION, s.where, false);
       expect(s.host.status(SESSION).live).toBe(true);
       expect(inits(s)).toHaveLength(1);
     });
@@ -1518,6 +1521,38 @@ describe("grove chat's host", () => {
     const seen = s.window.sent.length;
     await s.host.setMode(to, s.where, "plan");
     expect(s.window.sent.length).toBeGreaterThan(seen);
+  });
+
+  it("/clear hands the switch to the new id in one move, whether it is on or off", async () => {
+    for (const on of [true, false]) {
+      const moved: Array<[string, string]> = [];
+      const reset: Array<[string, string]> = [];
+      const saved: Array<[string, boolean]> = [];
+      const s = setup(
+        2,
+        false,
+        undefined,
+        (from, to) => reset.push([from, to]),
+        {},
+        {
+          orchestratingOn: (id) => on && id === SESSION,
+          saveOrchestrating: async (id, v) => {
+            saved.push([id, v]);
+          },
+          moveOrchestrating: async (from, to) => {
+            moved.push([from, to]);
+          },
+        },
+      );
+      // the first message of an orchestrating session carries the role reminder, which /clear cannot
+      await s.host.send(SESSION, s.where, "hello");
+      await until(() => !s.host.status(SESSION).running, "the turn");
+      await s.host.send(SESSION, s.where, "/clear");
+      const [, to] = await until(() => reset[0], "the reset");
+      expect(moved).toEqual([[SESSION, to]]);
+      expect(saved).toEqual([]);
+      expect(s.host.status(to).orchestrating).toBe(on ? true : undefined);
+    }
   });
 
   it("puts what claude says of its agents over what their transcripts say", () => {

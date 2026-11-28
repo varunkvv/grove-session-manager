@@ -186,8 +186,8 @@ function Open({ windows }: { windows: readonly ChatWindowView[] }) {
       // a dialog takes the keyboard itself
       case "settings":
         return set({ overlay: null, dialog: { kind: "settings" } });
-      case "routing":
-        return set({ overlay: null, dialog: { kind: "routing" } });
+      case "orchestrating-agents":
+        return set({ overlay: null, dialog: { kind: "orchestrating" } });
     }
     // the rows of `This project`
     if (p) {

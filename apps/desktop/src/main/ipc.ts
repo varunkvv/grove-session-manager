@@ -480,15 +480,20 @@ function buildHandlers(deps: Deps): Handlers {
       }
       // the id is grove's from the start, so the window has its session before claude is up
       const id = randomUUID();
-      deps.fresh.set(id, {
-        project,
-        where: {
-          cwd: combo.root,
-          dirs: workspaceFolders(combo).slice(1),
-          fresh: true,
-          ...startDefaults(combo),
-        },
-      });
+      const where: ChatWhere = {
+        cwd: combo.root,
+        dirs: workspaceFolders(combo).slice(1),
+        fresh: true,
+        ...startDefaults(combo),
+      };
+      // written before the window opens: it starts claude at once, and claude starts with it. a
+      // file that cannot be written is not worth a chat that does not open: it starts with it off
+      if (combo.orchestrating) {
+        await deps.chat
+          .setOrchestrating(id, where, true)
+          .catch((e) => log.warn("orchestrating by default:", e));
+      }
+      deps.fresh.set(id, { project, where });
       deps.chatWindows.open(id);
     },
 
@@ -767,9 +772,9 @@ function buildHandlers(deps: Deps): Handlers {
       }
       // the editor sends the whole map: anything the core would drop is dropped here, not on the next load
       const clean = patch as Partial<Settings>;
-      if (clean && "routingAgents" in clean) {
-        const edits = cleanEdits(clean.routingAgents);
-        clean.routingAgents = Object.keys(edits).length > 0 ? edits : undefined;
+      if (clean && "orchestratingAgents" in clean) {
+        const edits = cleanEdits(clean.orchestratingAgents);
+        clean.orchestratingAgents = Object.keys(edits).length > 0 ? edits : undefined;
       }
       const next = await saveSettings(env.appRoot, clean);
       deps.setSettings(next);
@@ -842,7 +847,7 @@ const CHAT_OUTCOMES: ReadonlySet<keyof ChatApi> = new Set<keyof ChatApi>([
   "chatSetModel",
   "chatSetEffort",
   "chatSetUltracode",
-  "chatSetRouting",
+  "chatSetOrchestrating",
   "chatStopAgent",
   "chatStopTask",
   "chatAnswer",
@@ -1390,9 +1395,9 @@ function buildChatHandlers(deps: Deps, handlers: Handlers): ChatHandlers {
       await chat.setUltracode(id, await runWhere(id), on);
     },
 
-    async chatSetRouting(id, on) {
+    async chatSetOrchestrating(id, on) {
       if (typeof on !== "boolean") throw new AppError("invalid", "That is not on or off.");
-      await chat.setRouting(id, await runWhere(id), on);
+      await chat.setOrchestrating(id, await runWhere(id), on);
     },
 
     async chatAgents(id) {
@@ -1430,7 +1435,16 @@ function buildChatHandlers(deps: Deps, handlers: Handlers): ChatHandlers {
       if (upTo === null) {
         // from before the first message: a new session in the same place
         to = randomUUID();
-        deps.fresh.set(to, { ...(project ? { project } : {}), where: { ...at, fresh: true } });
+        const fresh = { ...at, fresh: true };
+        // a project that is gone, or a switch that cannot be written, does not stop the fork
+        try {
+          if (project && deps.combos.byId(project).orchestrating) {
+            await chat.setOrchestrating(to, fresh, true);
+          }
+        } catch (e) {
+          log.warn("orchestrating by default:", e);
+        }
+        deps.fresh.set(to, { ...(project ? { project } : {}), where: fresh });
       } else {
         const { forkSession } = await import("@anthropic-ai/claude-agent-sdk");
         // its own transcript, next to this one's: it resumes like any session

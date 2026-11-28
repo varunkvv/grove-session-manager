@@ -1,4 +1,4 @@
-// the workers a routing chat started: background claude sessions, listed per chat, and the three
+// the workers an orchestrating chat started: background claude sessions, listed per chat, and the three
 // tools the chat starts and checks them with. a worker is a normal `claude --bg` session - grove's
 // rows show it and, when it needs the person, Needs you does. nothing here supervises anything.
 import path from "node:path";
@@ -42,7 +42,7 @@ export interface Worker {
 }
 
 /**
- * which workers each chat started, `workers.json` beside `routing.json`. it outlives the app: a
+ * which workers each chat started, `workers.json` beside `orchestrating.json`. it outlives the app: a
  * chat resumes across restarts and has to find its workers again. the key is the worker's session
  * id, or its short id when claude has not said more.
  *

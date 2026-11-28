@@ -66,6 +66,36 @@ describe("archiving a project", () => {
   });
 });
 
+describe("orchestrating by default", () => {
+  it("is a true key in combos.json when on, and the key is gone when it is off", async () => {
+    const app = realpathSync(mkdtempSync(path.join(os.tmpdir(), "grove-combos-")));
+    const file = path.join(app, "combos.json");
+    const plain = { name: "notes", root: `${app}/notes`, folders: [] };
+    writeFileSync(file, JSON.stringify({ combos: [plain] }, null, 2));
+    const saved = () => JSON.parse(readFileSync(file, "utf8")).combos;
+    const svc = new ComboService({
+      appRoot: app,
+      queue: new OpQueue({ mutate: 1, read: 4 }),
+      onCombosChanged: () => {},
+      onFolders: () => {},
+      onToast: () => {},
+      onModelChanged: () => {},
+    });
+    await svc.load();
+
+    await svc.update("notes", { name: "notes", folders: [], orchestrating: true });
+    expect(saved()).toEqual([{ ...plain, orchestrating: true }]);
+    expect(svc.find("notes").orchestrating).toBe(true);
+    // saving the form again with it on changes nothing else
+    await svc.update("notes", { name: "notes", folders: [], orchestrating: true });
+    expect(saved()).toEqual([{ ...plain, orchestrating: true }]);
+
+    await svc.update("notes", { name: "notes", folders: [] });
+    expect(saved()).toEqual([plain]);
+    expect(svc.find("notes").orchestrating).toBeUndefined();
+  });
+});
+
 describe("deleting a project", () => {
   it("is blocked, naming the repo, when a clone cannot be checked and worktrees/ has something in it", async () => {
     const app = realpathSync(mkdtempSync(path.join(os.tmpdir(), "grove-combos-")));

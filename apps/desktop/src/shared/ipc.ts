@@ -225,8 +225,8 @@ export interface AppSettings {
   keepWarmHours?: number;
   /** what the Usage screen shows, as last picked there. absent: the account's own numbers when it is billed by use */
   usageMode?: UsageMode;
-  /** edits to the routing agents: what changed in the shipped ones, and the ones the person made */
-  routingAgents?: AgentEdits;
+  /** edits to the orchestrating agents: what changed in the shipped ones, and the ones the person made */
+  orchestratingAgents?: AgentEdits;
 }
 
 /**
@@ -287,6 +287,8 @@ export interface ProjectView {
   /** what its new sessions start on. absent: claude's own default */
   model?: ModelChoice;
   effort?: EffortChoice;
+  /** its chats start with orchestrating on */
+  orchestrating?: true;
 }
 
 /**
@@ -452,6 +454,7 @@ export interface ProjectDraft {
   /** absent: claude's own default */
   model?: ModelChoice;
   effort?: EffortChoice;
+  orchestrating?: true;
   folders: FolderDraft[];
 }
 
@@ -916,10 +919,10 @@ export interface ChatStatus {
   ultracode?: boolean;
   /** the model takes ultracode */
   ultracodeAvailable?: boolean;
-  /** the routing agents are on for this session */
-  routing?: boolean;
+  /** the orchestrating agents are on for this session */
+  orchestrating?: boolean;
   /** switched, but claude has not restarted with it yet: a turn is under way, or it has background work */
-  routingPending?: boolean;
+  orchestratingPending?: boolean;
   asks: ChatAsk[];
   /** when the turn under way started: the header's clock */
   since?: number;
@@ -1102,8 +1105,8 @@ export interface ChatApi {
   /** one of the current model's effort levels, from the next turn on */
   chatSetEffort(level: string): Promise<Outcome>;
   chatSetUltracode(on: boolean): Promise<Outcome>;
-  /** the routing agents on or off for this session. a claude that is up restarts with it after its turn */
-  chatSetRouting(on: boolean): Promise<Outcome>;
+  /** the orchestrating agents on or off for this session. a claude that is up restarts with it after its turn */
+  chatSetOrchestrating(on: boolean): Promise<Outcome>;
   /** every subagent of the session: what claude says now, over what its transcripts say */
   chatAgents(): Promise<ChatAgent[]>;
   /** one subagent's own transcript, as a turn. null when it is not there */
@@ -1173,7 +1176,7 @@ export const CHAT_CHANNELS = [
   "chatSetModel",
   "chatSetEffort",
   "chatSetUltracode",
-  "chatSetRouting",
+  "chatSetOrchestrating",
   "chatAgents",
   "chatAgent",
   "chatStopAgent",

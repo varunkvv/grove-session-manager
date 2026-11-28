@@ -1,11 +1,11 @@
-import type { RoutingAgent } from "./types.ts";
+import type { OrchestratingAgent } from "./types.ts";
 
 /**
- * the routing agents grove ships. they exist to put delegated work on a cost-appropriate model,
+ * the orchestrating agents grove ships. they exist to put delegated work on a cost-appropriate model,
  * not to specialise it: no tools, no permissions, a ~250 token prompt each. a start point from
  * oh-my-claudecode's agents (MIT), cut from 4-22 KB to ~900 bytes. effort is never low.
  */
-export const DEFAULT_AGENTS: Readonly<Record<string, RoutingAgent>> = {
+export const DEFAULT_AGENTS: Readonly<Record<string, OrchestratingAgent>> = {
   architect: {
     description:
       "Use proactively for architecture questions, design tradeoffs, and hard cross-module diagnosis that need deep reasoning.",

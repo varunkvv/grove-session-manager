@@ -69,10 +69,10 @@ test.afterEach(async () => {
   await app?.close();
 });
 
-function seed(chat: boolean) {
+function seed(chat: boolean, project: Record<string, unknown> = {}) {
   const fx = makeFixture({ withCompanion: true });
   if (chat) writeFileSync(path.join(fx.root, "settings.json"), JSON.stringify({ chat: true }));
-  const { id, root } = writeProject(fx, { name: "chat-trial" });
+  const { id, root } = writeProject(fx, { name: "chat-trial", ...project });
   const file = writeSession(fx, {
     cwd: root,
     sessionId: SID,
@@ -916,9 +916,9 @@ test("the keyboard reaches the model menu's effort and ultracode, not only its r
   await expect(menu.getByTestId("effort-low")).toBeFocused();
   await chat.keyboard.press("Enter");
   await expect(menu.getByTestId("effort-low")).toHaveAttribute("aria-checked", "true");
-  // on to the routing switch, then ultracode: Space turns it on
+  // on to the orchestrating switch, then ultracode: Space turns it on
   for (let i = 0; i < 5; i++) await chat.keyboard.press("Tab");
-  await expect(menu.getByTestId("routing")).toBeFocused();
+  await expect(menu.getByTestId("orchestrating")).toBeFocused();
   await chat.keyboard.press("Tab");
   await expect(menu.getByTestId("ultracode")).toBeFocused();
   await chat.keyboard.press("Space");
@@ -928,23 +928,49 @@ test("the keyboard reaches the model menu's effort and ultracode, not only its r
   await expect(menu).toHaveCount(0);
 });
 
-test("routing agents: the switch restarts claude with them on its own, and the menu comes back", async () => {
+test("orchestrating agents: the switch restarts claude with them on its own, and the menu comes back", async () => {
   const s = seed(true);
   const { app: electron, page } = await launch(s);
   await openRow(page, s.id);
   const chat = await chatWindow(electron, SID);
   await chat.getByTestId("composer").press("Meta+Shift+e");
   const menu = chat.getByTestId("model-menu");
-  await expect(menu.getByTestId("routing")).toBeVisible({ timeout: 15_000 });
-  await expect(menu.getByTestId("routing")).toHaveAttribute("aria-checked", "false");
-  await menu.getByTestId("routing").click();
+  await expect(menu.getByTestId("orchestrating")).toBeVisible({ timeout: 15_000 });
+  await expect(menu.getByTestId("orchestrating")).toHaveAttribute("aria-checked", "false");
+  await menu.getByTestId("orchestrating").click();
   // claude closes and starts again by itself: the menu is not left on "Starting Claude...", and
   // the row is back reading on, with the chip on the model button
-  await expect(menu.getByTestId("routing")).toHaveAttribute("aria-checked", "true", {
+  await expect(menu.getByTestId("orchestrating")).toHaveAttribute("aria-checked", "true", {
     timeout: 20_000,
   });
-  await expect(chat.getByTestId("routing-chip")).toBeVisible();
+  await expect(chat.getByTestId("orchestrating-chip")).toBeVisible();
   await expect(chat.getByTestId("chat-starting")).toHaveCount(0);
+});
+
+test("cmd-shift-O turns orchestrating on and off for the session, and the model menu says so", async () => {
+  const s = seed(true);
+  const { app: electron, page } = await launch(s);
+  await openRow(page, s.id);
+  const chat = await chatWindow(electron, SID);
+  const composer = chat.getByTestId("composer");
+  await composer.press("Meta+Shift+e");
+  const menu = chat.getByTestId("model-menu");
+  const row = menu.getByTestId("orchestrating");
+  await expect(row).toHaveAttribute("aria-checked", "false", { timeout: 15_000 });
+  await expect(menu).toContainText("⇧⌘O");
+  await chat.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  await composer.press("Meta+Shift+o");
+  await expect(chat.getByTestId("orchestrating-chip")).toBeVisible({ timeout: 20_000 });
+  // claude starts again by itself: wait until it is up before the key turns it off
+  await composer.press("Meta+Shift+e");
+  await expect(row).toHaveAttribute("aria-checked", "true", { timeout: 20_000 });
+  await chat.keyboard.press("Escape");
+  await expect(chat.getByTestId("chat-starting")).toHaveCount(0);
+
+  await composer.press("Meta+Shift+o");
+  await expect(chat.getByTestId("orchestrating-chip")).toHaveCount(0, { timeout: 20_000 });
 });
 
 test("older turns show on asking, and the conversation copies or exports as markdown", async () => {
@@ -2097,6 +2123,36 @@ test("cmd-N starts a new session in grove chat, and cmd-shift-N is a new project
   await page.keyboard.press("Meta+Shift+n");
   await expect(page.getByTestId("project-form")).toBeVisible();
   expect(readExecLog(s.fx)).toEqual([]);
+});
+
+test("cmd-N in a project that orchestrates by default starts the chat with it on", async () => {
+  const s = seed(true, { orchestrating: true });
+  const { app: electron, page } = await launch(s);
+  await page.locator(`[data-testid="project-item"][data-id="${s.id}"]`).click();
+  await page.keyboard.press("Meta+n");
+  let chat: Page | undefined;
+  await waitFor(async () => {
+    for (const p of electron.windows()) {
+      if (p.url().includes("#/chat") && (await p.getByTestId("chat-fresh").count())) {
+        chat = p;
+        return true;
+      }
+    }
+    return false;
+  }, 15_000);
+  const c = chat as Page;
+  await expect(c.getByTestId("orchestrating-chip")).toBeVisible({ timeout: 15_000 });
+  await c.getByTestId("composer").press("Meta+Shift+e");
+  const menu = c.getByTestId("model-menu");
+  await expect(menu.getByTestId("orchestrating")).toHaveAttribute("aria-checked", "true", {
+    timeout: 15_000,
+  });
+  // a chat's own switch still changes it
+  await menu.getByTestId("orchestrating").click();
+  await expect(menu.getByTestId("orchestrating")).toHaveAttribute("aria-checked", "false", {
+    timeout: 20_000,
+  });
+  await expect(c.getByTestId("orchestrating-chip")).toHaveCount(0);
 });
 
 test("chat windows follow the appearance, cascade from the last one, and open at the size it was left", async () => {

@@ -91,7 +91,14 @@ describe("newRepo", () => {
   it("is always a reference, never a new worktree", () => {
     expect(newRepo("/c/api")).toMatchObject({ path: "/c/api", mode: "reference", locked: false });
     expect(
-      draftOf({ name: "a", goal: "", model: "", effort: "", repos: [newRepo("/c/api")] }).folders,
+      draftOf({
+        name: "a",
+        goal: "",
+        model: "",
+        effort: "",
+        orchestrating: false,
+        repos: [newRepo("/c/api")],
+      }).folders,
     ).toEqual([{ path: "/c/api", mode: "reference" }]);
   });
 });
@@ -103,6 +110,7 @@ describe("draftOf", () => {
       goal: "  ",
       model: "",
       effort: "",
+      orchestrating: false,
       repos: [
         repo({ path: "/c/web", mode: "reference" }),
         repo({ branchKind: "new", newBranch: " feat/sso ", as: " api2 " }),
@@ -126,6 +134,9 @@ describe("draftOf", () => {
       model: "opus",
       effort: "xhigh",
     });
+    // orchestrating is `true` or no key at all, as in combos.json
+    expect(draftOf({ ...form, orchestrating: true })).toMatchObject({ orchestrating: true });
+    expect(draftOf(form)).not.toHaveProperty("orchestrating");
   });
 });
 
@@ -135,6 +146,7 @@ describe("changed", () => {
     goal: "ship",
     model: "",
     effort: "",
+    orchestrating: false,
     repos: [repoOf(folder())],
   };
   it("sees name, goal, mode, branch and as", () => {
@@ -146,6 +158,7 @@ describe("changed", () => {
     expect(changed(initial, { ...initial, goal: "ship it" })).toBe(true);
     expect(changed(initial, { ...initial, model: "sonnet" })).toBe(true);
     expect(changed(initial, { ...initial, effort: "low" })).toBe(true);
+    expect(changed(initial, { ...initial, orchestrating: true })).toBe(true);
     const r = initial.repos[0]!;
     expect(changed(initial, { ...initial, repos: [{ ...r, mode: "reference" }] })).toBe(true);
     expect(
@@ -166,7 +179,14 @@ describe("repoOf", () => {
 });
 
 describe("canSubmit", () => {
-  const form: Form = { name: "auth", goal: "", model: "", effort: "", repos: [repo()] };
+  const form: Form = {
+    name: "auth",
+    goal: "",
+    model: "",
+    effort: "",
+    orchestrating: false,
+    repos: [repo()],
+  };
   const ok = { mode: "new" as const, form, running: false };
 
   it("new: every rule", () => {

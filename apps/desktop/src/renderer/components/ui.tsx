@@ -1740,23 +1740,23 @@ export function UltraChip() {
   );
 }
 
-/** the routing agents are on for this session: beside the model, dashed while they wait for claude to restart */
-export function RoutingChip({ pending }: { pending?: boolean }) {
+/** the orchestrating agents are on for this session: beside the model, dashed while they wait for claude to restart */
+export function OrchestratingChip({ pending }: { pending?: boolean }) {
   return (
     <span
-      data-testid="routing-chip"
-      title={pending ? "Starts when claude restarts" : "Routing agents are on"}
+      data-testid="orchestrating-chip"
+      title={pending ? "Starts when claude restarts" : "Orchestrating agents are on"}
       className={cx(
         "inline-flex h-[18px] shrink-0 items-center rounded-full bg-accent-soft px-1.5 text-meta font-medium text-accent",
         pending && "border border-dashed border-accent",
       )}
     >
-      Routing
+      Orchestrating
     </span>
   );
 }
 
-/** a routing agent's tier: green for haiku, the accent for sonnet, ultra for opus */
+/** an orchestrating agent's tier: green for haiku, the accent for sonnet, ultra for opus */
 const TIER = {
   haiku: { dot: "bg-hue-green", ring: "border-hue-green", tint: "bg-hue-green/15 text-hue-green" },
   sonnet: { dot: "bg-accent", ring: "border-accent", tint: "bg-accent-soft text-accent" },

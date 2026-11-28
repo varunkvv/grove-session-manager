@@ -202,6 +202,7 @@ export class ProjectsService {
           workspaceFile: v.workspaceFile,
           ...(v.model ? { model: v.model } : {}),
           ...(v.effort ? { effort: v.effort } : {}),
+          ...(v.orchestrating ? { orchestrating: true as const } : {}),
           folders: v.folders,
           status: v.status,
           checkedAt: v.checkedAt,

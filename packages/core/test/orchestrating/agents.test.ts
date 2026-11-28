@@ -8,9 +8,9 @@ import {
   resetAgent,
   resolveAgents,
   validateAgent,
-} from "../../src/routing/agents.ts";
-import { DEFAULT_AGENTS } from "../../src/routing/defaults.ts";
-import { AGENT_EFFORTS, AGENT_MODELS } from "../../src/routing/types.ts";
+} from "../../src/orchestrating/agents.ts";
+import { DEFAULT_AGENTS } from "../../src/orchestrating/defaults.ts";
+import { AGENT_EFFORTS, AGENT_MODELS } from "../../src/orchestrating/types.ts";
 
 describe("the shipped agents", () => {
   const all = Object.entries(DEFAULT_AGENTS);

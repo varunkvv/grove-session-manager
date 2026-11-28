@@ -15,9 +15,9 @@ import {
 } from "../logic/projectForm.ts";
 import { archiveProject, back, switchProject } from "../state/actions.ts";
 import { currentProject, useStore } from "../state/store.ts";
-import { Button, cx, Field, Icon, IconButton, inputClass, Select, Spinner } from "./ui.tsx";
+import { Button, cx, Field, Icon, IconButton, inputClass, Select, Spinner, Switch } from "./ui.tsx";
 
-const EMPTY: Form = { name: "", goal: "", model: "", effort: "", repos: [] };
+const EMPTY: Form = { name: "", goal: "", model: "", effort: "", orchestrating: false, repos: [] };
 const baseName = (p: string) => p.split("/").filter(Boolean).pop() ?? p;
 
 function RepoRow({
@@ -87,6 +87,7 @@ export function ProjectForm({ mode, first }: { mode: "new" | "edit"; first?: boo
           goal: original.goal ?? "",
           model: original.model ?? "",
           effort: original.effort ?? "",
+          orchestrating: original.orchestrating === true,
           repos: original.folders.map(repoOf),
         }
       : EMPTY,
@@ -283,6 +284,22 @@ export function ProjectForm({ mode, first }: { mode: "new" | "edit"; first?: boo
               What a new session here starts on. A chat's own model menu still changes it for that
               session. The Claude panel in your editor picks its own.
             </p>
+          </div>
+
+          {/* not a Field: that is a <label>, and a click on the text would flip the switch */}
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-fg-2">Orchestrating by default</span>
+              <span className="block text-sm text-fg-4">
+                New chats here start with orchestrating on. A chat's own switch still changes it.
+              </span>
+            </span>
+            <Switch
+              checked={form.orchestrating}
+              onChange={(v) => patch({ orchestrating: v })}
+              label="Orchestrating by default"
+              testId="project-orchestrating"
+            />
           </div>
 
           {/* not a Field: that is a label, and a click on its text would press the first control inside */}

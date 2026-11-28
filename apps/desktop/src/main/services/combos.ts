@@ -411,6 +411,7 @@ export class ComboService {
       ...(draft.note ? { note: draft.note } : {}),
       ...(draft.model ? { model: draft.model } : {}),
       ...(draft.effort ? { effort: draft.effort } : {}),
+      ...(draft.orchestrating ? { orchestrating: true as const } : {}),
     };
     await this.save((combos) => [...combos, combo]);
     return this.find(draft.name);
@@ -444,10 +445,12 @@ export class ComboService {
       ...(draft.note ? { note: draft.note } : {}),
       ...(draft.model ? { model: draft.model } : {}),
       ...(draft.effort ? { effort: draft.effort } : {}),
+      ...(draft.orchestrating ? { orchestrating: true as const } : {}),
     };
     if (!draft.note) delete next.note;
     if (!draft.model) delete next.model;
     if (!draft.effort) delete next.effort;
+    if (!draft.orchestrating) delete next.orchestrating;
     await this.save((combos) => combos.map((c) => (c.root === before.root ? next : c)));
     return { combo: this.find(draft.name), kept };
   }

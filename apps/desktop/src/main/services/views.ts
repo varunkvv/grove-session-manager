@@ -14,6 +14,8 @@ export interface ComboView {
   /** what its new sessions start on */
   model?: ModelChoice;
   effort?: EffortChoice;
+  /** its chats start with orchestrating on */
+  orchestrating?: true;
   folders: FolderView[];
   /** 'unknown' until the first reconcile lands, so nothing flashes drift it has not checked */
   status: "unknown" | "checking" | "known";
@@ -105,6 +107,7 @@ export function buildComboView(
     status: comboStatusOf(runtime),
   };
   if (combo.note) view.note = combo.note;
+  if (combo.orchestrating) view.orchestrating = true;
   if (runtime?.checkedAt !== undefined) view.checkedAt = runtime.checkedAt;
   return view;
 }

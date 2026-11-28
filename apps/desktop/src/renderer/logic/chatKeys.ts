@@ -39,6 +39,9 @@ export function pressed(
   );
 }
 
+/** orchestrating on or off for the session: the action's key, and the one the model menu shows */
+export const ORCHESTRATING_KEYS: Keys = { key: "o", meta: true, shift: true };
+
 /** one thing the chat window can do: in the palette, in the sheet, and on its key */
 export interface ChatAction {
   id: string;

@@ -7,7 +7,7 @@ import {
   type AgentEffort,
   type AgentModel,
   type AgentRow,
-  type RoutingAgent,
+  type OrchestratingAgent,
 } from "./types.ts";
 
 export const AGENT_NAME = /^[a-z][a-z0-9-]{0,39}$/;
@@ -29,7 +29,10 @@ export function modelFamily(
 }
 
 /** the field's value if it is a good one for it, else undefined */
-function field(key: (typeof FIELDS)[number], v: unknown): RoutingAgent[typeof key] | undefined {
+function field(
+  key: (typeof FIELDS)[number],
+  v: unknown,
+): OrchestratingAgent[typeof key] | undefined {
   if (key === "model") return isModel(v) ? v : undefined;
   if (key === "effort") return isEffort(v) ? v : undefined;
   if (typeof v !== "string" || !v.trim()) return undefined;
@@ -76,7 +79,7 @@ export function listAgents(edits: AgentEdits = {}): AgentRow[] {
     .filter((n) => !(n in DEFAULT_AGENTS))
     .sort();
   for (const name of own) {
-    const e = edits[name] as RoutingAgent & { enabled?: boolean };
+    const e = edits[name] as OrchestratingAgent & { enabled?: boolean };
     rows.push({
       name,
       custom: true,
@@ -92,8 +95,8 @@ export function listAgents(edits: AgentEdits = {}): AgentRow[] {
 }
 
 /** what goes to the sdk's `agents` option: the enabled ones, in its shape */
-export function resolveAgents(edits: AgentEdits = {}): Record<string, RoutingAgent> {
-  const out: Record<string, RoutingAgent> = {};
+export function resolveAgents(edits: AgentEdits = {}): Record<string, OrchestratingAgent> {
+  const out: Record<string, OrchestratingAgent> = {};
   for (const r of listAgents(edits)) {
     if (!r.enabled) continue;
     out[r.name] = {
@@ -109,7 +112,7 @@ export function resolveAgents(edits: AgentEdits = {}): Record<string, RoutingAge
 /** why a definition cannot be saved, or undefined. `isNew` also checks the name is free */
 export function validateAgent(
   name: string,
-  def: Partial<RoutingAgent>,
+  def: Partial<OrchestratingAgent>,
   edits: AgentEdits,
   isNew: boolean,
 ): string | undefined {

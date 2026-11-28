@@ -98,15 +98,78 @@ describe("settings", () => {
   });
 });
 
-describe("routingAgents", () => {
+describe("orchestratingAgents", () => {
   it("is kept when valid, cleaned when not, and absent when there is nothing", async () => {
     const app = makeSandbox("grove-settings-");
     writeFileSync(
       settingsFilePath(app),
-      JSON.stringify({ routingAgents: { writer: { enabled: false, model: "gpt" }, Bad: {} } }),
+      JSON.stringify({
+        orchestratingAgents: { writer: { enabled: false, model: "gpt" }, Bad: {} },
+      }),
     );
-    expect((await loadSettings(app)).routingAgents).toEqual({ writer: { enabled: false } });
-    writeFileSync(settingsFilePath(app), JSON.stringify({ routingAgents: { nope: 1 } }));
-    expect((await loadSettings(app)).routingAgents).toBeUndefined();
+    expect((await loadSettings(app)).orchestratingAgents).toEqual({ writer: { enabled: false } });
+    writeFileSync(settingsFilePath(app), JSON.stringify({ orchestratingAgents: { nope: 1 } }));
+    expect((await loadSettings(app)).orchestratingAgents).toBeUndefined();
+  });
+
+  it("reads the old routingAgents key when the new one is not there", async () => {
+    const app = makeSandbox("grove-settings-");
+    writeFileSync(
+      settingsFilePath(app),
+      JSON.stringify({ routingAgents: { writer: { enabled: false } } }),
+    );
+    expect((await loadSettings(app)).orchestratingAgents).toEqual({ writer: { enabled: false } });
+    writeFileSync(
+      settingsFilePath(app),
+      JSON.stringify({
+        routingAgents: { writer: { enabled: false } },
+        orchestratingAgents: { writer: { enabled: true } },
+      }),
+    );
+    expect((await loadSettings(app)).orchestratingAgents).toEqual({ writer: { enabled: true } });
+  });
+
+  it("falls back to the old routingAgents key when the new one holds nothing usable", async () => {
+    const app = makeSandbox("grove-settings-");
+    for (const bad of [{}, { nope: 1 }, { Bad: {} }, "text", 3, null]) {
+      writeFileSync(
+        settingsFilePath(app),
+        JSON.stringify({
+          routingAgents: { writer: { enabled: false } },
+          orchestratingAgents: bad,
+        }),
+      );
+      expect((await loadSettings(app)).orchestratingAgents, JSON.stringify(bad)).toEqual({
+        writer: { enabled: false },
+      });
+    }
+  });
+
+  it("leaves the old key alone until the agents are saved, then drops it for good", async () => {
+    const app = makeSandbox("grove-settings-");
+    const file = settingsFilePath(app);
+    writeFileSync(file, JSON.stringify({ routingAgents: { writer: { enabled: false } } }));
+    // something else saved: the old key is still there, and still read
+    expect((await saveSettings(app, { summonKey: "none" })).orchestratingAgents).toEqual({
+      writer: { enabled: false },
+    });
+    expect(JSON.parse(readFileSync(file, "utf8")).routingAgents).toEqual({
+      writer: { enabled: false },
+    });
+
+    const saved = await saveSettings(app, { orchestratingAgents: { writer: { enabled: true } } });
+    expect(saved.orchestratingAgents).toEqual({ writer: { enabled: true } });
+    expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("routingAgents");
+  });
+
+  it("reset-all does not bring the old edits back", async () => {
+    const app = makeSandbox("grove-settings-");
+    const file = settingsFilePath(app);
+    writeFileSync(file, JSON.stringify({ routingAgents: { writer: { enabled: false } } }));
+    expect(
+      (await saveSettings(app, { orchestratingAgents: undefined })).orchestratingAgents,
+    ).toBeUndefined();
+    expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("routingAgents");
+    expect((await loadSettings(app)).orchestratingAgents).toBeUndefined();
   });
 });
