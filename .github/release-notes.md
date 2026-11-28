@@ -1,3 +1,22 @@
+## 1.3
+
+An orchestrating chat is told when a worker it started finishes. 1.3 turns a worker's end into a new turn in that chat, so it reads the result and reviews it without anyone asking.
+
+New:
+
+- when a worker started by start_worker goes to done or failed, its chat gets a turn: "worker <id> in <project> is done. call worker_status for its result". the chat then calls worker_status and reviews what came back
+- the notice is a task turn in the chat window, like a background task finishing. it is not your message: it does not count toward the role reminder, is not in your queue, and a Needs you you have not answered stays
+- a notice that arrives mid-turn runs after that turn. switching orchestrating on or off waits for it
+- a chat that grove has not opened since the worker finished is told the next time it is opened. that starts a turn right then
+
+Keep in mind:
+
+- a finished worker still lands in Needs you as before. the chat being told does not change that
+- the notice has the worker's id, project and state, never its text. the result is read with worker_status
+- opening an old orchestrating chat can start a turn, and a chat whose claude was closed is started to get it, which costs a cold cache
+- workers that finished before 1.3 are not announced. one still running when you update is
+- a notice is written down as told once it has gone to claude. if grove quits in that moment it is lost, and list_workers still shows the worker
+
 ## 1.2
 
 Routing is now called orchestrating, and a project can start its chats with it on. 1.2 also adds ⌘⇧O to turn it on or off in a chat.
