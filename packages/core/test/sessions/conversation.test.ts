@@ -611,6 +611,8 @@ describe("what the real stretch does not have", () => {
       { id: "2", text: "two", status: "pending" },
     ]);
     expect(a?.steps).toBeUndefined();
+    // the todo calls are not steps, so the header does not count them
+    expect(a?.tools).toBe(0);
     expect(b?.todos).toBeUndefined();
     expect(c?.todos?.map((t) => t.status)).toEqual(["completed", "pending"]);
     // a turn before the window still counts: the list lasts the session

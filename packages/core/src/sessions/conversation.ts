@@ -692,14 +692,20 @@ export interface TurnNumbers {
 export function turnNumbers(turn: Turn): TurnNumbers {
   const files = new Set<string>();
   let agents = 0;
+  let todoCalls = 0;
   for (const s of turn.work.steps) {
     if (s.kind !== "tool" || s.server) continue;
+    if (TODO_TOOLS.has(s.name)) todoCalls++;
     if (EDITS.has(s.name) && s.target) files.add(s.target);
     if (s.name === "Agent" || s.name === "Task") agents++;
   }
   const startedAt = turn.prompt?.at ?? turn.work.startedAt;
   const endedAt = Math.max(turn.work.lastAt ?? 0, startedAt ?? 0) || undefined;
-  const out: TurnNumbers = { tools: turn.work.toolCount, filesEdited: files.size, agents };
+  const out: TurnNumbers = {
+    tools: turn.work.toolCount - todoCalls,
+    filesEdited: files.size,
+    agents,
+  };
   if (startedAt !== undefined) out.startedAt = startedAt;
   if (endedAt !== undefined) out.endedAt = endedAt;
   const ms =
