@@ -210,6 +210,18 @@ describe("appended metadata records", () => {
     expect(parseTranscript(toJsonl([assistantEntry("a", sdk)]), null).script).toBeUndefined();
   });
 
+  it("a window that sees only tool results of an sdk chat does not flag it as a script", () => {
+    const sdk = { entrypoint: "sdk-ts" };
+    const result = userEntry([{ type: "tool_result", tool_use_id: "t1", content: "ok" }], sdk);
+    const meta = userEntry("reminder", { ...sdk, isMeta: true });
+    expect(
+      parseTranscript(toJsonl([result, assistantEntry("a", sdk)]), null).script,
+    ).toBeUndefined();
+    expect(parseTranscript(toJsonl([meta, result]), null).script).toBeUndefined();
+    // a real prompt next to tool results still makes a script
+    expect(parseTranscript(toJsonl([result, userEntry("p", sdk)]), null).script).toBe(true);
+  });
+
   it("a worker's notice grove pushed is not a prompt from a script, so a chat that begins with one is not hidden", () => {
     const sdk = { entrypoint: "sdk-ts" };
     const notice = userEntry(
