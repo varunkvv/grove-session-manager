@@ -4,7 +4,7 @@ import { extractCommand, extractUserText } from "./prompt.ts";
 import { PROMPT_MAX, squash, TITLE_MAX } from "./title.ts";
 
 /** bump when parsing changes what ends up in the cache. it is part of the cache filename. */
-export const PARSER_VERSION = 4;
+export const PARSER_VERSION = 5;
 
 function str(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
@@ -21,6 +21,17 @@ function isNotice(e: Record<string, unknown>): boolean {
   const first = Array.isArray(content) ? content[0] : content;
   const text = isObject(first) ? first.text : first;
   return typeof text === "string" && text.startsWith("<task-notification>");
+}
+
+/** a user line no person could have typed: claude's own meta line, or only tool results */
+function isNotPrompt(e: Record<string, unknown>): boolean {
+  if (e.isMeta === true) return true;
+  const content = isObject(e.message) ? e.message.content : undefined;
+  return (
+    Array.isArray(content) &&
+    content.length > 0 &&
+    content.every((b) => isObject(b) && b.type === "tool_result")
+  );
 }
 
 /**
@@ -155,8 +166,10 @@ export function parseTranscript(
 
   // grove sends every prompt with origin human, so an sdk session with a user turn and none of
   // those is somebody's script. only flagged on that positive match. a notice grove pushed has
-  // no origin and is not a user turn here: a chat /clear'd into one is still a chat
-  const turns = all.filter((e) => e.type === "user" && !isNotice(e));
+  // no origin and is not a user turn here: a chat /clear'd into one is still a chat. tool results
+  // and meta lines never carry an origin either, and a window that misses the first prompt sees
+  // only those
+  const turns = all.filter((e) => e.type === "user" && !isNotice(e) && !isNotPrompt(e));
   if (
     meta.entrypoint?.startsWith("sdk") &&
     turns.length > 0 &&
