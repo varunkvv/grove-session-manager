@@ -16,6 +16,7 @@ export * from "./sessions/recap.ts";
 export * from "./sessions/resume.ts";
 export * from "./sessions/search.ts";
 export * from "./sessions/timeline.ts";
+export * from "./sessions/todos.ts";
 export * from "./slug.ts";
 export * from "./textScale.ts";
 export * from "./time.ts";

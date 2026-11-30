@@ -15,6 +15,7 @@ import {
   TimelineFold,
   type TimelineState,
 } from "./timeline.ts";
+import { foldTodos, TODO_TOOLS, type Todo } from "./todos.ts";
 
 /** a message, whole: a 2,000-line report is ~150KB. the panel's view cuts it far shorter */
 export const MESSAGE_MAX = 200_000;
@@ -691,14 +692,20 @@ export interface TurnNumbers {
 export function turnNumbers(turn: Turn): TurnNumbers {
   const files = new Set<string>();
   let agents = 0;
+  let todoCalls = 0;
   for (const s of turn.work.steps) {
     if (s.kind !== "tool" || s.server) continue;
+    if (TODO_TOOLS.has(s.name)) todoCalls++;
     if (EDITS.has(s.name) && s.target) files.add(s.target);
     if (s.name === "Agent" || s.name === "Task") agents++;
   }
   const startedAt = turn.prompt?.at ?? turn.work.startedAt;
   const endedAt = Math.max(turn.work.lastAt ?? 0, startedAt ?? 0) || undefined;
-  const out: TurnNumbers = { tools: turn.work.toolCount, filesEdited: files.size, agents };
+  const out: TurnNumbers = {
+    tools: turn.work.toolCount - todoCalls,
+    filesEdited: files.size,
+    agents,
+  };
   if (startedAt !== undefined) out.startedAt = startedAt;
   if (endedAt !== undefined) out.endedAt = endedAt;
   const ms =
@@ -763,6 +770,8 @@ export interface TurnView {
   output?: string;
   /** a chat window's only: Workflow runs it started. their agents are in the agents list */
   workflows?: number;
+  /** a chat window's only: the session's todo list as this turn left it, where it changed it */
+  todos?: Todo[];
   /** a chat window's only: it ended on an api error (the note says which), so it can be asked again */
   failed?: boolean;
 }
@@ -827,7 +836,7 @@ function stepsOf(turn: Turn, max: number): Pick<TurnView, "steps" | "stepsBefore
   work.steps.forEach((s, i) => {
     typedBefore(i);
     if (s.kind === "tool") {
-      if (s.server) return;
+      if (s.server || TODO_TOOLS.has(s.name)) return;
       views.push({
         i,
         view: {
@@ -989,19 +998,36 @@ export function conversationView(
   let skip = older;
   const from = state.items.findIndex((i) => i.kind === "turn" && skip-- === 0);
   const items = from < 0 ? [] : state.items.slice(from);
+  // the list lasts the session: folded from the first turn, drawn in the turns that changed it
+  const todos = new Map<Turn, Todo[]>();
+  if (opts.chat) {
+    let list: Todo[] = [];
+    for (const item of state.items) {
+      if (item.kind !== "turn") continue;
+      const next = foldTodos(list, item.work.steps);
+      if (next === list) continue;
+      list = next;
+      todos.set(item, list);
+    }
+  }
   return {
     older,
     items: items.map(
       (item, i): ConversationViewItem =>
         item.kind === "compact"
           ? { kind: "compact" }
-          : turnView(item, i === items.length - 1, opts),
+          : turnView(item, i === items.length - 1, opts, todos.get(item)),
     ),
   };
 }
 
 /** one turn as the page gets it. `last`: the one under way, or the one the panel is for */
-function turnView(item: Turn, last: boolean, opts: { textMax?: number; chat?: boolean }): TurnView {
+function turnView(
+  item: Turn,
+  last: boolean,
+  opts: { textMax?: number; chat?: boolean },
+  todos?: Todo[],
+): TurnView {
   const n = turnNumbers(item);
   // a turn still under way, or one that stopped, has no answer: what it said is in its steps
   const text = answerOf(item.work);
@@ -1033,6 +1059,7 @@ function turnView(item: Turn, last: boolean, opts: { textMax?: number; chat?: bo
     ...(opts.chat ? stepsOf(item, max) : saidOf(item, max)),
     ...(opts.chat && item.output ? { output: item.output } : {}),
     ...(opts.chat ? workflowsOf(item.work) : {}),
+    ...(opts.chat && todos?.length ? { todos } : {}),
     ...(opts.chat && error ? { failed: true } : {}),
     ...(opts.chat && item.end ? { end: item.end } : {}),
     ...(opts.chat && n.endedAt ? { at: n.endedAt } : {}),

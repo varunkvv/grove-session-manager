@@ -1578,7 +1578,8 @@ export class ChatHost {
               allowedTools: ["mcp__workers"],
             }
           : {}),
-        env: hostEnv(env),
+        // the sdk's claude leaves the todo tools out otherwise, and the chat draws their list
+        env: { ...hostEnv(env), CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" },
         supportedDialogKinds: DIALOG_KINDS,
         stderr: (data) => log.warn(`chat ${h.id.slice(0, 8)}:`, data.trimEnd()),
       },
