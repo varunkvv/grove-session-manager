@@ -580,6 +580,44 @@ describe("what the real stretch does not have", () => {
     expect(b?.prompt).toMatchObject({ text: "", files: ["b.zip"] });
   });
 
+  it("draws the session's todo list in the turns that changed it, out of the step list", async () => {
+    const state = await fold([
+      prompt("plan it", 0),
+      says(
+        "m1",
+        call("t1", "TaskCreate", { subject: "one", description: "d", activeForm: "x" }),
+        1,
+      ),
+      result("t1", "Task #1 created successfully: one", 2),
+      says(
+        "m2",
+        call("t2", "TaskCreate", { subject: "two", description: "d", activeForm: "y" }),
+        3,
+      ),
+      result("t2", "Task #2 created successfully: two", 4),
+      says("m3", call("t3", "TaskUpdate", { taskId: "1", status: "in_progress" }), 5),
+      result("t3", "Updated task #1 status", 6),
+      says("m4", text("Planned."), 7),
+      prompt("go on", 8),
+      says("m5", text("Nothing to change."), 9),
+      prompt("finish", 10),
+      says("m6", call("t4", "TaskUpdate", { taskId: "1", status: "completed" }), 11),
+      result("t4", "Updated task #1 status", 12),
+      says("m7", text("Done."), 13),
+    ]);
+    const [a, b, c] = conversationView(state, { chat: true }).items as TurnView[];
+    expect(a?.todos).toEqual([
+      { id: "1", text: "one", status: "in_progress" },
+      { id: "2", text: "two", status: "pending" },
+    ]);
+    expect(a?.steps).toBeUndefined();
+    expect(b?.todos).toBeUndefined();
+    expect(c?.todos?.map((t) => t.status)).toEqual(["completed", "pending"]);
+    // a turn before the window still counts: the list lasts the session
+    const last = conversationView(state, { chat: true, turns: 1 }).items[0] as TurnView;
+    expect(last.todos?.map((t) => t.id)).toEqual(["1", "2"]);
+  });
+
   it("lists a turn's steps for a chat window, with the thinking before the answer apart", async () => {
     const state = await fold([
       prompt("why does it spin?", 0),

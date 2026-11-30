@@ -1,9 +1,10 @@
 // what one agent did, folded out of its transcript line by line. no node: imports - the types and
 // the wording helpers are the renderer's too.
 import { squash } from "../transcript/title.ts";
+import { createdId, type TodoOp, todoOp } from "./todos.ts";
 
 /** bumped when the folded shape changes, so a cached timeline from an older build is not trusted */
-export const TIMELINE_VERSION = 2;
+export const TIMELINE_VERSION = 3;
 
 /** what a step keeps of a tool's result. the whole of it is read again when someone opens the step. */
 export const RESULT_PREVIEW = 300;
@@ -46,6 +47,8 @@ export interface ToolStep {
   server?: boolean;
   /** the file a Read, Write or edit named, whole: `target` is it shortened */
   path?: string;
+  /** what a todo tool call did to the list: kept whole, as the input preview is cut */
+  todo?: TodoOp;
 }
 
 export interface TextStep {
@@ -407,6 +410,7 @@ export class TimelineFold {
         } catch {
           // an input that does not serialise has nothing to show
         }
+        const todo = todoOp(name, block.input);
         const step: AgentStep = {
           kind: "tool",
           id: toolId,
@@ -417,6 +421,7 @@ export class TimelineFold {
           use: line,
           ...(server ? { server: true } : {}),
           ...filePath(name, block.input),
+          ...(todo ? { todo } : {}),
         };
         this.pending.set(toolId, this.push(step));
       } else if (typeof block.tool_use_id === "string" && block.type !== "tool_result") {
@@ -440,6 +445,7 @@ export class TimelineFold {
     const next: ToolStep = { ...step, durationMs: Math.max(0, at - step.at) };
     if (result) {
       next.ref = line;
+      if (next.todo?.kind === "add") next.todo = { ...next.todo, id: createdId(result.text) };
       if (result.text && this.resultPreview > 0) {
         next.result = squash(result.text, this.resultPreview);
       }

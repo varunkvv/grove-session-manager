@@ -39,6 +39,7 @@ import { OrchestratingPane } from "./Orchestrating.tsx";
 import { OutputsPane } from "./Outputs.tsx";
 import { QUIET, QueuedRows, Turn } from "./SessionPanel.tsx";
 import { useSuggest } from "./Suggest.tsx";
+import { TodoCard } from "./TodoCard.tsx";
 import {
   Button,
   ComposerFrame,
@@ -1573,6 +1574,7 @@ export function ChatApp() {
                     // biome-ignore lint/suspicious/noArrayIndexKey: a transcript only grows, so a turn's number in it is its key
                     <div key={(talk?.older ?? 0) + i} className="mt-6 first:mt-0">
                       <Turn turn={item} last={i === end} working={running} images detail />
+                      {item.todos && <TodoCard todos={item.todos} />}
                       {item.outputs && <OutputCards outputs={item.outputs} />}
                     </div>
                   ),
