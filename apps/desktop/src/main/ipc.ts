@@ -92,6 +92,7 @@ import type { Reveals } from "./services/reveal.ts";
 import type { SessionService } from "./services/sessions.ts";
 import { claudeFailure, parseStartAgent, startBackground } from "./services/startAgent.ts";
 import { keptFolderToast } from "./services/views.ts";
+import { type WorkerList, workerViews } from "./services/workers.ts";
 import { listFiles, readText, TEMP_ROOTS, walkFiles, within } from "./sessionFiles.ts";
 
 export interface Deps {
@@ -108,6 +109,8 @@ export interface Deps {
   recaps: RecapService;
   /** Claude Code's supervisor, through its own commands */
   background: BackgroundService;
+  /** the workers orchestrating chats started */
+  workers: Pick<WorkerList, "of">;
   /** what github says of the PRs sessions linked */
   prs: PrService;
   /** where a notification click or a tray row is taking the page */
@@ -1404,6 +1407,15 @@ function buildChatHandlers(deps: Deps, handlers: Handlers): ChatHandlers {
       return agentsOfSession(deps, chat, id);
     },
 
+    async chatWorkers(id) {
+      return workerViews(
+        deps.workers.of(id),
+        deps.background.all(),
+        deps.live.list(),
+        (sessionId) => newestRow(deps, sessionId),
+      );
+    },
+
     async chatAgent(id, agentId) {
       const row = newestRow(deps, id);
       const file = row && isText(agentId, 64) ? await findAgentFile(row.key, agentId) : null;
@@ -1581,8 +1593,8 @@ function registerChatIpc(deps: Deps, handlers: Handlers): void {
           if (name === "chatTarget" || name === "chatConversation") return null;
           // a window with no session has no files: the index is empty, not an error
           if (name === "chatFileIndex") return [];
-          // and no agents: the header counts them, a window that is not yet a session has none
-          if (name === "chatAgents") return [];
+          // and no agents or workers: the header counts them, a window that is not yet a session has none
+          if (name === "chatAgents" || name === "chatWorkers") return [];
           throw new AppError("no-chat", "This window has no session.");
         }
         const value = await api[name]?.(id, ...args);

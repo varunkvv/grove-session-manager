@@ -17,6 +17,7 @@ import {
   readJsonGuarded,
   writeFileAtomic,
 } from "@grove/core";
+import type { ChatWorker } from "../../shared/ipc.ts";
 import { AppError } from "../errors.ts";
 import { log } from "../log.ts";
 
@@ -57,14 +58,17 @@ export interface Worker {
  */
 export class WorkerList {
   private readonly file: string;
+  private readonly changed: (() => void) | undefined;
   private workers = new Map<string, Worker>();
   /** a file that is not JSON, or not an object, is someone's: never written over, as setMarks does */
   private unreadable = false;
   /** saves run one after another: a rename that finishes late must not undo a newer one */
   private writing: Promise<unknown> = Promise.resolve();
 
-  constructor(appRoot: string) {
+  /** `changed`: the list moved (a worker added, a chat's workers moved), before it is written */
+  constructor(appRoot: string, changed?: () => void) {
     this.file = path.join(appRoot, "workers.json");
+    this.changed = changed;
   }
 
   async load(): Promise<void> {
@@ -97,9 +101,22 @@ export class WorkerList {
     return [...this.workers].filter(([, w]) => w.chat === chat).sort((a, b) => a[1].at - b[1].at);
   }
 
+  /**
+   * the chat that started a session, by its session id, else by the short id its supervisor row has:
+   * a worker is keyed by the short id when claude did not say more
+   */
+  chatOf(sessionId: string, shortId?: string): string | undefined {
+    const direct = this.workers.get(sessionId);
+    if (direct) return direct.chat;
+    if (!shortId) return undefined;
+    for (const [id, w] of this.workers) if (id === shortId || w.shortId === shortId) return w.chat;
+    return undefined;
+  }
+
   /** false when it could not be written down. it is in the list for this run either way */
   async add(id: string, worker: Worker): Promise<boolean> {
     this.workers.set(id, worker);
+    this.changed?.();
     return this.save();
   }
 
@@ -116,6 +133,7 @@ export class WorkerList {
     const mine = this.of(from);
     if (mine.length === 0) return;
     for (const [id, w] of mine) this.workers.set(id, { ...w, chat: to });
+    this.changed?.();
     await this.save();
   }
 
@@ -212,7 +230,7 @@ function tail(text: string): string {
 }
 
 /** the row of the read for a worker: by its session id, else by the short id it was started with */
-function rowFor(
+export function rowFor(
   id: string,
   w: Worker,
   entries: ReadonlyMap<string, BackgroundEntry> | null,
@@ -222,6 +240,36 @@ function rowFor(
   const short = w.shortId ?? id;
   const found = [...(entries?.values() ?? [])].find((e) => e.id === short);
   return [found?.sessionId ?? id, found];
+}
+
+/**
+ * a chat's workers as its agents drawer lists them: working and blocked ones first, then the
+ * newest. cached state only (the supervisor's last rows, the hooks): nothing here runs a command.
+ * `rowOf` is the worker's session in grove's list, for its transcript and its last activity
+ */
+export function workerViews(
+  mine: ReadonlyArray<readonly [string, Worker]>,
+  entries: ReadonlyMap<string, BackgroundEntry> | null,
+  live: ReadonlyMap<string, LiveStatus>,
+  rowOf: (sessionId: string) => { key: string; activityMs: number } | undefined,
+): ChatWorker[] {
+  const open = (w: ChatWorker) => Number(w.state === "working" || w.state === "blocked");
+  return mine
+    .map(([id, w]): ChatWorker => {
+      const [sessionId, bg] = rowFor(id, w, entries);
+      const { status, waitingFor } = workerStatus(bg, live.get(sessionId));
+      const row = rowOf(sessionId);
+      return {
+        id,
+        label: w.brief || `worker ${w.shortId ?? id.slice(0, 8)}`,
+        project: w.project,
+        state: status === "needs you" ? "blocked" : status === "not known yet" ? "unknown" : status,
+        ...(waitingFor ? { waitingFor } : {}),
+        since: w.at,
+        ...(row ? { key: row.key, activityMs: row.activityMs } : {}),
+      };
+    })
+    .sort((a, b) => open(b) - open(a) || b.since - a.since);
 }
 
 /** the handlers of the three tools, as plain functions: the server only gives them a schema */

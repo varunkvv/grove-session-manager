@@ -6,6 +6,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { Interruption } from "../../src/main/services/interrupted.ts";
 import { ProjectsService, taskView } from "../../src/main/services/projects.ts";
 import type { SearchHit } from "../../src/main/services/sessions.ts";
+import { WorkerList } from "../../src/main/services/workers.ts";
 import type { InboxView, RecapView, SessionRow } from "../../src/shared/ipc.ts";
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "grove-projects-"));
@@ -52,6 +53,9 @@ function setup() {
   const named: Array<[string, readonly string[]]> = [];
   /** what a session grove hosts left running, by its id, as its chat's stream says */
   const hosted = new Map<string, SessionTask[]>();
+  /** the chats whose window is open */
+  const windows = new Set<string>();
+  const workers = new WorkerList(dir, () => svc.sessionsChanged());
   const got = {
     inbox: [] as InboxView[],
     sessions: 0,
@@ -112,6 +116,8 @@ function setup() {
       running: () => false,
       tasks: (id) => hosted.get(id),
     },
+    workerOf: (id, short) => workers.chatOf(id, short),
+    chatOpen: (id) => windows.has(id),
     onInbox: (v) => got.inbox.push(v),
     onSessions: () => got.sessions++,
     onStopped: (s) => got.stopped.push(s),
@@ -153,6 +159,8 @@ function setup() {
     wanted,
     named,
     hosted,
+    windows,
+    workers,
     got,
   };
 }
@@ -1004,5 +1012,92 @@ describe("what a session left running", () => {
       description: "watch",
       since: 5,
     });
+  });
+});
+
+describe("a worker's chat", () => {
+  const CHAT = "chat-0000";
+  const NEW = "chat-1111";
+  const UUID = "d7b6bcc2-0000-4000-8000-000000000001";
+  const SHORT = "d7b6bcc2";
+  const brief = { project: "chat", brief: "add a flag", at: 1 };
+  const byId = (t: ReturnType<typeof setup>) =>
+    Object.fromEntries(t.svc.listSessions("chat").map((h) => [h.sessionId, h]));
+
+  it("names the chat that started a worker, with its title and what opens it, and no other row", async () => {
+    const t = setup();
+    t.project("chat");
+    t.rows.push(row(CHAT, { ...inChat, title: "plan the sync" }));
+    t.rows.push(row(UUID, { ...inChat, background: { held: false, id: SHORT, state: "working" } }));
+    t.rows.push(row("s-plain", inChat));
+    await t.workers.add(UUID, { chat: CHAT, ...brief });
+    const by = byId(t);
+    expect(by[UUID]?.startedBy).toEqual({ chat: CHAT, title: "plan the sync", key: row(CHAT).key });
+    expect(by["s-plain"]?.startedBy).toBeUndefined();
+    expect(by[CHAT]?.startedBy).toBeUndefined();
+  });
+
+  it("finds a worker filed under its short id by the row's supervisor id, never by a prefix", async () => {
+    const t = setup();
+    t.project("chat");
+    t.rows.push(row(CHAT, { ...inChat, title: "plan the sync" }));
+    t.rows.push(row(UUID, { ...inChat, background: { held: false, id: SHORT } }));
+    // same first characters, not the same session, no supervisor row that says otherwise
+    t.rows.push(row("d7b6bcc2-ffff-4000-8000-000000000002", inChat));
+    await t.workers.add(SHORT, { chat: CHAT, ...brief });
+    const by = byId(t);
+    expect(by[UUID]?.startedBy?.chat).toBe(CHAT);
+    expect(by["d7b6bcc2-ffff-4000-8000-000000000002"]?.startedBy).toBeUndefined();
+  });
+
+  it("follows a /clear: the new chat has no transcript yet, so its open window is the link, and none open is plain", async () => {
+    const t = setup();
+    t.project("chat");
+    t.rows.push(row(CHAT, { ...inChat, title: "plan the sync" }));
+    t.rows.push(row(UUID, { ...inChat, background: { held: false, id: SHORT } }));
+    await t.workers.add(UUID, { chat: CHAT, ...brief });
+    await t.workers.move(CHAT, NEW);
+    // the new chat is in `fresh` with its window: nothing said in it yet
+    t.windows.add(NEW);
+    expect(byId(t)[UUID]?.startedBy).toEqual({ chat: NEW, title: "New session", open: true });
+    // its window closed before it said anything: nothing to open
+    t.windows.delete(NEW);
+    expect(byId(t)[UUID]?.startedBy).toEqual({ chat: NEW });
+    // its first message landed: a transcript row, so a key and its own title
+    t.rows.push(row(NEW, { ...inChat, title: "second try" }));
+    expect(byId(t)[UUID]?.startedBy).toEqual({ chat: NEW, title: "second try", key: row(NEW).key });
+  });
+
+  it("a chat that no longer exists is its id and nothing to open", async () => {
+    const t = setup();
+    t.project("chat");
+    t.rows.push(row(UUID, { ...inChat, background: { held: false, id: SHORT } }));
+    await t.workers.add(UUID, { chat: CHAT, ...brief });
+    expect(byId(t)[UUID]?.startedBy).toEqual({ chat: CHAT });
+  });
+
+  it("an untitled chat is named as the lists name it", async () => {
+    const t = setup();
+    t.project("chat");
+    t.rows.push(row(CHAT, { ...inChat, firstPrompt: "  sync   the  thing " }));
+    t.rows.push(row(UUID, { ...inChat }));
+    await t.workers.add(UUID, { chat: CHAT, ...brief });
+    expect(byId(t)[UUID]?.startedBy?.title).toBe("sync the thing");
+  });
+
+  it("says the lists changed when a worker is added or moved, though no row did", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.project("chat");
+    t.rows.push(row(UUID, { ...inChat }));
+    t.svc.start();
+    vi.advanceTimersByTime(200);
+    const before = t.got.sessions;
+    await t.workers.add(UUID, { chat: CHAT, ...brief });
+    vi.advanceTimersByTime(200);
+    expect(t.got.sessions).toBe(before + 1);
+    await t.workers.move(CHAT, NEW);
+    vi.advanceTimersByTime(200);
+    expect(t.got.sessions).toBe(before + 2);
   });
 });

@@ -133,6 +133,12 @@ export class ChatWindows {
     if (win && !win.isDestroyed()) win.webContents.send("grove:chat:session", hit);
   }
 
+  /** a worker its chat started moved: the window asks for its workers again */
+  workersMoved(sessionId: string): void {
+    const win = this.bySession.get(sessionId);
+    if (win && !win.isDestroyed()) win.webContents.send("grove:chat:workers", {});
+  }
+
   /** the session of the chat window that has the keyboard */
   focusedSession(): string | undefined {
     const win = electron.BrowserWindow.getFocusedWindow();

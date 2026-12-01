@@ -20,7 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { AgentsView, ChatMode, ProjectId } from "../../shared/ipc.ts";
+import type { AgentsView, ChatMode, ChatWorker, ProjectId, WorkerOf } from "../../shared/ipc.ts";
 import type { OutputGlyphKind, PrGlyphKind, PrLook } from "../logic/outputs.ts";
 import type { Slice } from "../logic/usage.ts";
 import { projectHues, runningFor, type SessionState } from "../logic/views.ts";
@@ -1580,6 +1580,64 @@ export function AgentState({
       {state === "running" && <span className="live-pulse size-1.5 rounded-full bg-hue-green" />}
       {WORDS[state]}
       {took && <span className="tabular-nums text-fg-4">{took}</span>}
+    </span>
+  );
+}
+
+const WORKER_WORDS: Record<ChatWorker["state"], string> = {
+  working: "Working",
+  blocked: "Blocked",
+  done: "Done",
+  failed: "Failed",
+  stopped: "Stopped",
+  unknown: "Not listed yet",
+};
+
+/** a worker's state: colour only where it says something, as a session's does */
+export function WorkerState({ state }: { state: ChatWorker["state"] }) {
+  return (
+    <span
+      data-testid="worker-state"
+      data-state={state}
+      className={cx(
+        "inline-flex shrink-0 items-center gap-1.5 text-sm",
+        state === "working"
+          ? "text-working"
+          : state === "blocked"
+            ? "text-waiting"
+            : state === "failed"
+              ? "text-danger"
+              : "text-fg-4",
+      )}
+    >
+      {state === "working" && <span className="live-pulse size-1.5 rounded-full bg-hue-green" />}
+      {state === "blocked" && <span className="size-1.5 rounded-full bg-hue-orange" />}
+      {WORKER_WORDS[state]}
+    </span>
+  );
+}
+
+/**
+ * the chat that started a worker: its title, a way back to it when it can be opened, and plain
+ * words when it cannot (its transcript is gone)
+ */
+export function StartedBy({ by, onOpen }: { by: WorkerOf; onOpen: () => void }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1 text-sm text-fg-3" data-testid="started-by">
+      <span className="shrink-0">Started by</span>
+      {by.key || by.open ? (
+        <button
+          type="button"
+          data-testid="started-by-open"
+          title="Open that chat"
+          onClick={onOpen}
+          className="fade min-w-0 truncate rounded-sm text-fg-2 underline-offset-2 hover:text-fg hover:underline"
+        >
+          {by.title}
+        </button>
+      ) : (
+        <span className="min-w-0 truncate">{by.title ?? "a chat that is gone"}</span>
+      )}
     </span>
   );
 }

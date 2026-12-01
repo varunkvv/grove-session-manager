@@ -1,12 +1,12 @@
 // grove chat's subagents: a list in the drawer beside the conversation, and one agent's own
 // transcript in the viewer half, drawn with the same turn as the session's own. the agent tree's
 // words and look (context/agent-tree.md): Running / Done 4m / Failed / Stopped.
-import { formatDuration, type TurnView } from "@grove/core/pure";
+import { formatDuration, formatRelativeTime, type TurnView } from "@grove/core/pure";
 import { useEffect, useState } from "react";
-import type { ChatAgent } from "../../shared/ipc.ts";
+import type { ChatAgent, ChatWorker } from "../../shared/ipc.ts";
 import { useTick } from "./Live.tsx";
 import { QUIET, Turn } from "./SessionPanel.tsx";
-import { AgentState, AgentTag, Button, cx, Icon, IconButton, Spinner } from "./ui.tsx";
+import { AgentState, AgentTag, Button, cx, Icon, IconButton, Spinner, WorkerState } from "./ui.tsx";
 
 const api = () => window.grove;
 
@@ -84,22 +84,77 @@ function AgentRow({
   );
 }
 
+/** one worker: what it was asked, how it is doing, where, and when it last moved. a click opens its session */
+function WorkerRow({
+  worker: w,
+  now,
+  onOpen,
+}: {
+  worker: ChatWorker;
+  now: number;
+  onOpen: (key: string) => void;
+}) {
+  const head = (
+    <>
+      <span className="truncate text-fg" title={w.label}>
+        {w.label}
+      </span>
+      <span className="flex min-w-0 items-center gap-1.5 text-sm text-fg-4">
+        <WorkerState state={w.state} />
+        {w.waitingFor && <span className="truncate">· {w.waitingFor}</span>}
+        <span className="truncate">· {w.project}</span>
+        <span className="shrink-0 tabular-nums">
+          · {formatRelativeTime(w.activityMs ?? w.since, now)}
+        </span>
+      </span>
+    </>
+  );
+  const row = "flex w-full min-w-0 flex-col rounded-md px-2 py-1.5 text-left";
+  const key = w.key;
+  return key ? (
+    <button
+      type="button"
+      data-testid="worker-row"
+      data-id={w.id}
+      title="Open this worker's session"
+      onClick={() => onOpen(key)}
+      className={cx("fade hover:bg-raised", row)}
+    >
+      {head}
+    </button>
+  ) : (
+    // the supervisor knows it, grove has not listed its session yet: nothing to open
+    <div className={row} data-testid="worker-row" data-id={w.id}>
+      {head}
+    </div>
+  );
+}
+
 /**
  * every agent of the session, running ones first. a workflow is a group: its name and state, and
  * its agents under it in the order they started, each opening its own transcript
  */
 export function AgentList({
   agents,
+  workers = [],
   onOpen,
+  onOpenWorker,
   onStop,
   onClose,
 }: {
   agents: readonly ChatAgent[] | undefined;
+  /** the background sessions this chat started: their own group under the agents */
+  workers?: readonly ChatWorker[];
   onOpen: (id: string) => void;
+  /** a worker's session, by its transcript key */
+  onOpenWorker: (key: string) => void;
   onStop: (id: string) => void;
   onClose: () => void;
 }) {
-  const now = useTick(!!agents?.some((a) => a.state === "running"));
+  const now = useTick(
+    !!agents?.some((a) => a.state === "running") ||
+      workers.some((w) => w.state === "working" || w.state === "blocked"),
+  );
   const ids = new Set(agents?.map((a) => a.id));
   const top = agents?.filter((a) => !a.workflow || !ids.has(a.workflow));
   return (
@@ -115,7 +170,9 @@ export function AgentList({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {agents === undefined && <Spinner />}
-        {agents?.length === 0 && <p className="px-2 py-1 text-sm text-fg-4">No agents yet.</p>}
+        {agents?.length === 0 && workers.length === 0 && (
+          <p className="px-2 py-1 text-sm text-fg-4">No agents yet.</p>
+        )}
         {top?.map((a) =>
           a.kind === "workflow" ? (
             <div key={a.id} data-testid="workflow" data-id={a.id}>
@@ -132,6 +189,14 @@ export function AgentList({
           ) : (
             <AgentRow key={a.id} agent={a} now={now} onOpen={onOpen} onStop={onStop} />
           ),
+        )}
+        {workers.length > 0 && (
+          <div className={cx(!!agents?.length && "mt-3")} data-testid="workers">
+            <h3 className="px-2 py-1 text-sm font-medium text-fg-4">Workers</h3>
+            {workers.map((w) => (
+              <WorkerRow key={w.id} worker={w} now={now} onOpen={onOpenWorker} />
+            ))}
+          </div>
         )}
       </div>
     </section>

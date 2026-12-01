@@ -29,6 +29,7 @@ import type {
   SessionRef,
   SessionRow,
   TaskView,
+  WorkerOf,
 } from "../../shared/ipc.ts";
 import { AppError } from "../errors.ts";
 import { working } from "../keepAwake.ts";
@@ -59,6 +60,10 @@ export interface ProjectsOptions {
   titles?: Pick<TitleService, "want">;
   /** grove chat's host: the sessions grove runs itself, known by id before any registry is read */
   chat?: Pick<ChatHost, "hosts" | "running" | "tasks">;
+  /** the chat that started a session as a worker, by its session id or its supervisor short id */
+  workerOf?: (sessionId: string, shortId?: string) => string | undefined;
+  /** a chat window of this session is open: a chat that has no transcript yet can be brought forward */
+  chatOpen?: (sessionId: string) => boolean;
   /** a row came, went or changed */
   onInbox?: (inbox: InboxView) => void;
   /** what a project's sessions list shows may have changed: the page asks again */
@@ -467,13 +472,26 @@ export class ProjectsService {
     );
   }
 
+  /**
+   * the chat that started a session as a worker. its row gives the title and the key. with none, a
+   * chat whose window is open is a new one after /clear (nothing said in it yet), else it is gone
+   */
+  private startedBy(row: SessionRow, index: Index): WorkerOf | undefined {
+    const chat = this.o.workerOf?.(row.sessionId, row.background?.id);
+    if (!chat || chat === row.sessionId) return undefined;
+    const parent = index.rows.get(chat);
+    if (parent) return { chat, title: titleOf(parent), key: parent.key };
+    return this.o.chatOpen?.(chat) ? { chat, title: "New session", open: true } : { chat };
+  }
+
   /** a session as every list names it: where it is and how it opens */
   private ref(row: SessionRow, index: Index): SessionRef {
     const runtime = this.runtimeFor(row.sessionId, row);
+    const startedBy = this.startedBy(row, index);
     return {
       key: row.key,
       sessionId: row.sessionId,
-      title: row.title ?? (row.firstPrompt ? squash(row.firstPrompt, 120) : "Untitled session"),
+      title: titleOf(row),
       where: (projectOf(row, index) && row.comboName) || row.projectLabel,
       runtime,
       branch: row.gitBranch,
@@ -481,6 +499,7 @@ export class ProjectsService {
       recap: this.o.recaps?.view(row.key),
       ...(row.description ? { description: row.description } : {}),
       ...(row.outputs ? { outputs: row.outputs } : {}),
+      ...(startedBy ? { startedBy } : {}),
       ...agentsViewField(row.agents),
     };
   }
@@ -532,6 +551,10 @@ export class ProjectsService {
     });
   }
 }
+
+/** row.title ?? the first prompt squashed ?? "Untitled session" */
+const titleOf = (row: SessionRow): string =>
+  row.title ?? (row.firstPrompt ? squash(row.firstPrompt, 120) : "Untitled session");
 
 const projectOf = (row: SessionRow, index: Index): ProjectId | undefined =>
   row.comboName ? index.projectOf.get(row.comboName) : undefined;

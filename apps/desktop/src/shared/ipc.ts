@@ -347,6 +347,20 @@ export interface SessionRef {
   /** absent while recaps are off, and until one was asked for */
   recap?: RecapView;
   outputs?: OutputView[];
+  /** an orchestrating chat started it as a worker (`workers.json`) */
+  startedBy?: WorkerOf;
+}
+
+/** the chat that started a session as a worker, and whether it can be opened from here */
+export interface WorkerOf {
+  /** the chat's session id: what its window is keyed by, and what /clear moves a worker to */
+  chat: string;
+  /** its title. absent: its transcript is gone, and no window of it is open */
+  title?: string;
+  /** its transcript, to open it. absent: no transcript row (yet) */
+  key?: SessionKey;
+  /** no transcript row yet, but its window is open (a /clear that nothing was said in): bring that forward */
+  open?: true;
 }
 
 /**
@@ -742,6 +756,8 @@ export interface PushEvents {
   "chat:find": Record<string, never>;
   /** a chat window only: its session as the list has it now (grove named it, it was renamed) */
   "chat:session": SessionHit;
+  /** a chat window only: a worker it started moved (a state, a new one, /clear): ask again */
+  "chat:workers": Record<string, never>;
   /** the main window: a session grove runs moved (a state, an ask, a tool). never its tokens */
   "chat:host": { sessionId: string; status: ChatStatus };
   /** the main window: the settings were saved, from its dialog or elsewhere (⌘+ in any window) */
@@ -792,6 +808,7 @@ export const PUSH_CHANNELS = [
   "chat:show",
   "chat:find",
   "chat:session",
+  "chat:workers",
   "chat:host",
   "settings:changed",
   "usage:limits",
@@ -1002,6 +1019,25 @@ export interface ChatAgent {
   workflow?: string;
 }
 
+/** a worker the chat started with start_worker: a background session of its own, not a subagent */
+export interface ChatWorker {
+  /** the worker's session id, or its short id while claude has not said more */
+  id: string;
+  /** the first line of its brief */
+  label: string;
+  /** the project it runs in */
+  project: string;
+  /** `blocked`: it waits on the person. `unknown`: the supervisor has not listed it yet */
+  state: "working" | "blocked" | "done" | "failed" | "stopped" | "unknown";
+  /** what a blocked one waits on: `permission prompt`, `input needed`, ... */
+  waitingFor?: string;
+  /** when it was started, and when its transcript last moved */
+  since: number;
+  activityMs?: number;
+  /** its transcript, to open it. absent until grove has listed the session */
+  key?: SessionKey;
+}
+
 /** the session a chat window is for */
 export interface ChatTarget {
   /** with what its row says it is at, for the header's word (a fresh one has neither) */
@@ -1109,6 +1145,8 @@ export interface ChatApi {
   chatSetOrchestrating(on: boolean): Promise<Outcome>;
   /** every subagent of the session: what claude says now, over what its transcripts say */
   chatAgents(): Promise<ChatAgent[]>;
+  /** the workers this chat started, from what grove already knows of them */
+  chatWorkers(): Promise<ChatWorker[]>;
   /** one subagent's own transcript, as a turn. null when it is not there */
   chatAgent(id: string): Promise<TurnView | null>;
   /** a running subagent stops, the rest of the session goes on */
@@ -1178,6 +1216,7 @@ export const CHAT_CHANNELS = [
   "chatSetUltracode",
   "chatSetOrchestrating",
   "chatAgents",
+  "chatWorkers",
   "chatAgent",
   "chatStopAgent",
   "chatStopTask",
