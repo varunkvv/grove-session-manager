@@ -14,6 +14,7 @@ import {
   workerNotifier,
   workerStatus,
   workerTools,
+  workerViews,
 } from "../../src/main/services/workers.ts";
 
 const tmp = () => realpathSync(mkdtempSync(path.join(os.tmpdir(), "grove-workers-")));
@@ -164,6 +165,132 @@ describe("the worker list", () => {
       // still in the list for this run
       expect(list.of("chat-new")).toHaveLength(1);
     }
+  });
+});
+
+describe("finding a worker's chat", () => {
+  it("goes by the session id, else by the short id, in a worker filed under either", async () => {
+    const list = new WorkerList(tmp());
+    await list.add(UUID, worker());
+    await list.add("aaaa1111", worker({ chat: "other", shortId: undefined }));
+    await list.add(
+      "bbbb2222-0000-4000-8000-000000000003",
+      worker({ chat: "third", shortId: "bbbb2222" }),
+    );
+    expect(list.chatOf(UUID)).toBe(CHAT);
+    // filed by the short id: the supervisor's row says which it is
+    expect(list.chatOf("aaaa1111-0000-4000-8000-000000000002", "aaaa1111")).toBe("other");
+    // filed by the uuid, and the row's short id is the one it was started with
+    expect(list.chatOf("bbbb2222-0000-4000-8000-000000000003", "bbbb2222")).toBe("third");
+    expect(list.chatOf("cccc3333-0000-4000-8000-000000000004", "cccc3333")).toBeUndefined();
+    // a uuid that only starts the same is not the worker, and with no short id there is no guess
+    expect(list.chatOf("aaaa1111-ffff-4000-8000-000000000005")).toBeUndefined();
+  });
+
+  it("follows a /clear: the chat's workers answer to the new id", async () => {
+    const list = new WorkerList(tmp());
+    await list.add(UUID, worker());
+    await list.move(CHAT, "chat-new");
+    expect(list.chatOf(UUID)).toBe("chat-new");
+  });
+
+  it("says when it moved: an add, and a move that had something to move, not an empty one", async () => {
+    let moved = 0;
+    const list = new WorkerList(tmp(), () => moved++);
+    await list.add(UUID, worker());
+    expect(moved).toBe(1);
+    await list.move(CHAT, "chat-new");
+    expect(moved).toBe(2);
+    await list.move("a chat with none", "chat-newer");
+    expect(moved).toBe(2);
+    // a told flag is no news to a list of rows
+    await list.setTold(UUID, true);
+    expect(moved).toBe(2);
+  });
+});
+
+describe("the workers a chat's drawer lists", () => {
+  const OTHER = "e1e1e1e1-0000-4000-8000-000000000009";
+  const row = (key: string, activityMs: number) => ({ key, activityMs });
+
+  it("is the state of each, from the supervisor and the hooks, with what a blocked one waits on", () => {
+    const entries = new Map([
+      [UUID, entry({ state: "blocked", waitingFor: "permission prompt" })],
+      [OTHER, entry({ sessionId: OTHER, id: "e1e1e1e1", state: "done" })],
+    ]);
+    const mine: Array<[string, Worker]> = [
+      [UUID, worker({ at: 10 })],
+      [OTHER, worker({ at: 20, shortId: "e1e1e1e1", brief: "second" })],
+    ];
+    const out = workerViews(mine, entries, new Map(), (id) =>
+      id === UUID ? row("/p/a.jsonl", 500) : undefined,
+    );
+    expect(out).toEqual([
+      // blocked first, though it is the older one
+      {
+        id: UUID,
+        label: "add a flag",
+        project: "kirby",
+        state: "blocked",
+        waitingFor: "permission prompt",
+        since: 10,
+        key: "/p/a.jsonl",
+        activityMs: 500,
+      },
+      // no session of it in grove's list yet: nothing to open, and no last activity
+      { id: OTHER, label: "second", project: "kirby", state: "done", since: 20 },
+    ]);
+  });
+
+  it.each([
+    ["working", entry({ state: "working" }), undefined, "working"],
+    ["failed", entry({ state: "failed" }), undefined, "failed"],
+    ["stopped", entry({ state: "stopped" }), undefined, "stopped"],
+    [
+      "a hook's permission before the next read",
+      entry({ state: "working" }),
+      live("permission", { detail: "Bash" }),
+      "blocked",
+    ],
+    ["a first read that lags", undefined, undefined, "unknown"],
+  ] as const)("%s", (_, bg, lv, state) => {
+    const entries = bg ? new Map([[UUID, bg]]) : new Map<string, BackgroundEntry>();
+    const lives = lv ? new Map([[UUID, lv]]) : new Map<string, LiveStatus>();
+    const [w] = workerViews([[UUID, worker()]], entries, lives, () => undefined);
+    expect(w?.state).toBe(state);
+  });
+
+  it("running ones first, then the newest", () => {
+    const ids = ["w1", "w2", "w3", "w4"];
+    const entries = new Map<string, BackgroundEntry>([
+      ["w1", entry({ sessionId: "w1", state: "done" })],
+      ["w2", entry({ sessionId: "w2", state: "working" })],
+      ["w3", entry({ sessionId: "w3", state: "done" })],
+      ["w4", entry({ sessionId: "w4", state: "working" })],
+    ]);
+    const mine = ids.map((id, i): [string, Worker] => [id, worker({ at: i + 1, shortId: id })]);
+    const out = workerViews(mine, entries, new Map(), () => undefined);
+    expect(out.map((w) => w.id)).toEqual(["w4", "w2", "w3", "w1"]);
+  });
+
+  it("finds a worker filed under its short id in the rows, and takes its session's key from that row", () => {
+    const entries = new Map([[UUID, entry({ state: "working" })]]);
+    const asked: string[] = [];
+    const out = workerViews([[SHORT, worker()]], entries, new Map(), (id) => {
+      asked.push(id);
+      return row("/p/w.jsonl", 9);
+    });
+    expect(out[0]).toMatchObject({ id: SHORT, state: "working", key: "/p/w.jsonl" });
+    expect(asked).toEqual([UUID]);
+  });
+
+  it("with no brief it is named by its short id, and with no read at all it is not known yet", () => {
+    const out = workerViews([[UUID, worker({ brief: "" })]], null, new Map(), () => undefined);
+    expect(out[0]).toMatchObject({ label: `worker ${SHORT}`, state: "unknown" });
+  });
+
+  it("is nothing for a chat with no workers", () => {
+    expect(workerViews([], new Map(), new Map(), () => undefined)).toEqual([]);
   });
 });
 

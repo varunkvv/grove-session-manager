@@ -117,6 +117,11 @@ export class BackgroundService {
     return this.entries.get(sessionId);
   }
 
+  /** every row of the last real answer: what a list reads without running anything */
+  all(): ReadonlyMap<string, BackgroundEntry> {
+    return this.entries;
+  }
+
   /** one claude command, with the binary and environment every call of this feature gets */
   async exec(args: readonly string[], o: { cwd: string; timeoutMs: number }): Promise<ClaudeRun> {
     const [bin, env] = await Promise.all([this.opts.claudeBin(), this.opts.env()]);

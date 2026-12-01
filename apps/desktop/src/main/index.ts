@@ -343,6 +343,8 @@ async function start(): Promise<void> {
   });
   // set once the chat host and the worker list are up: a read can come before them
   let workerNotices: ReturnType<typeof workerNotifier> | undefined;
+  /** the open chat windows that have workers ask for them again: set once the windows are up */
+  let workersMoved: (() => void) | undefined;
   const background = new BackgroundService({
     claudeBin: () => resolveClaudeBin(appEnv.home, appEnv.claudeBinOverride ?? settings.claudePath),
     env: () => loginEnv.get(),
@@ -353,6 +355,7 @@ async function start(): Promise<void> {
       live.applyBackground(entries);
       // a worker that finished is a turn in the chat that started it
       void workerNotices?.tell(entries);
+      workersMoved?.();
     },
   });
 
@@ -393,7 +396,11 @@ async function start(): Promise<void> {
     .catch((e) => log.warn("uploads sweep:", e));
   const orchestratingSwitches = new OrchestratingSwitches(appEnv.appRoot);
   await orchestratingSwitches.load();
-  const workerList = new WorkerList(appEnv.appRoot);
+  const workerList = new WorkerList(appEnv.appRoot, () => {
+    // a worker's row says which chat started it, and that chat's drawer lists it
+    projects.sessionsChanged();
+    workersMoved?.();
+  });
   await workerList.load();
   const chat = new ChatHost({
     claudeBin: async () => {
@@ -475,6 +482,11 @@ async function start(): Promise<void> {
     fixedSize: !!appEnv.customRoot,
     stateFile: path.join(electron.app.getPath("userData"), "chat-window-state.json"),
   });
+  workersMoved = () => {
+    for (const id of chatWindows.windows()) {
+      if (workerList.of(id).length > 0) chatWindows.workersMoved(id);
+    }
+  };
 
   // packaged, or under GROVE_ROOT. a dev build next to the installed app leaves its projects, and
   // what 0.10 installed in them, alone
@@ -596,6 +608,8 @@ async function start(): Promise<void> {
     recaps,
     titles,
     chat,
+    workerOf: (sessionId, shortId) => workerList.chatOf(sessionId, shortId),
+    chatOpen: (id) => chatWindows.has(id),
     onInbox: (inbox) => {
       pusher.send("inbox:changed", { ...inbox, rev: pusher.nextRev("inbox") });
       showTray();
@@ -762,6 +776,7 @@ async function start(): Promise<void> {
     projects,
     recaps,
     background,
+    workers: workerList,
     prs: prService,
     reveals,
     notifier,

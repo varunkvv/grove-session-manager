@@ -13,8 +13,10 @@ import type {
   ChatShow,
   ChatStatus,
   ChatTarget,
+  ChatWorker,
   Outcome,
   SessionHit,
+  WorkerOf,
 } from "../../shared/ipc.ts";
 import { bytes, fileWord, isImage } from "../logic/attach.ts";
 import { type ChatAction, keysLabel, ORCHESTRATING_KEYS, pressed } from "../logic/chatKeys.ts";
@@ -63,6 +65,7 @@ import {
   SendButton,
   SidePane,
   Spinner,
+  StartedBy,
   StateLabel,
   Switch,
   TaskMark,
@@ -162,6 +165,10 @@ function limitWords(l: NonNullable<ChatStatus["limit"]>): string {
 
 /** which background tasks a row has: a new one or one gone redraws, a line of output does not */
 const tasksKey = (h: Pick<SessionHit, "tasks">) => (h.tasks ?? []).map((t) => t.id).join(" ");
+
+/** the chat a worker's row says started it: another title, or a transcript that came or went, redraws */
+const startedKey = (h: Pick<SessionHit, "startedBy">) =>
+  h.startedBy ? [h.startedBy.chat, h.startedBy.title, h.startedBy.key, h.startedBy.open] : null;
 
 /** the model menu's row that shows the older models: no model's value is this */
 const OLDER = "more-models";
@@ -407,6 +414,10 @@ export function ChatApp() {
   const orchestratingOn = enabledCount(listAgents(orchestratingEdits));
   /** every agent of the session, read when the agents pane is open */
   const [agents, setAgents] = useState<ChatAgent[]>();
+  /** the workers it started, read the same way: always, for the header, and again when one moves */
+  const [workers, setWorkers] = useState<ChatWorker[]>([]);
+  /** main says one moved: a state, a new one, a /clear */
+  const [workersAt, setWorkersAt] = useState(0);
   /** the session's files, as the markdown links them. read again when the transcript moves */
   const [indexed, setIndexed] = useState<IndexedFile[]>([]);
   /** the answer as main streams it, and as it is drawn: see `reading` */
@@ -555,6 +566,7 @@ export function ChatApp() {
         void load();
       }),
       api().on("chat:status", (s) => setStatus(s)),
+      api().on("chat:workers", () => setWorkersAt((n) => n + 1)),
       // grove named it, or it moved project. the same name keeps the target, so nothing redraws
       api().on("chat:session", (hit) =>
         setTarget((t) => {
@@ -568,7 +580,8 @@ export function ChatApp() {
             outputsKey(was.outputs) === outputsKey(hit.outputs) &&
             // its background tasks: the header says Watching while one runs
             was.live === hit.live &&
-            tasksKey(was) === tasksKey(hit)
+            tasksKey(was) === tasksKey(hit) &&
+            JSON.stringify(startedKey(was)) === JSON.stringify(startedKey(hit))
           )
             return t;
           const { project: _, ...rest } = t;
@@ -668,6 +681,18 @@ export function ChatApp() {
       live = false;
     };
   }, [liveAgents, rev]);
+  // a worker is not a subagent: a turn that ended may have started one, and main says when one moved
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rev and workersAt are when, not what
+  useEffect(() => {
+    let live = true;
+    void api()
+      .chatWorkers()
+      .then((w) => live && setWorkers(w))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [rev, workersAt]);
   // a step's call names its agent once the list is read
   const call = pane?.kind === "agents" ? pane.call : undefined;
   useEffect(() => {
@@ -950,6 +975,9 @@ export function ChatApp() {
   const busy = (s.agents ?? []).filter((a) => a.state === "running");
   const runningWorkflows = busy.filter((a) => a.kind === "workflow").length;
   const runningAgents = busy.filter((a) => !a.kind && !a.workflow).length;
+  const runningWorkers = workers.filter(
+    (w) => w.state === "working" || w.state === "blocked",
+  ).length;
   // the main window's word for it. this window knows its own asks, turn and tasks first (its
   // claude's stream): the row's watching is for one not hosted here
   const headerState: SessionState | undefined =
@@ -965,15 +993,21 @@ export function ChatApp() {
       ? `${runningWorkflows} ${runningWorkflows === 1 ? "workflow" : "workflows"}`
       : "",
     runningAgents ? `${runningAgents} ${runningAgents === 1 ? "agent" : "agents"}` : "",
+    runningWorkers ? `${runningWorkers} ${runningWorkers === 1 ? "worker" : "workers"}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
   /** the header's own word for it: how many run now, or just "agents" once none do */
-  const agentsWords = runningWords || "agents";
+  const agentsWords = runningWords || (s.agents?.length ? "agents" : "workers");
   const shownAgent =
     pane?.kind === "agents" && pane.agent
       ? agents?.find((a) => a.id === pane.agent && a.kind !== "workflow")
       : undefined;
+  /** a worker's session, or the chat that started this worker: another window */
+  const openSession = async (key: string) => setError(failed(await api().openChat(key)));
+  const startedBy = session.startedBy;
+  const openStarter = async (by: WorkerOf) =>
+    by.key ? openSession(by.key) : void api().showWindow(by.chat);
   const stopAgent = async (id: string) => setError(failed(await api().chatStopAgent(id)));
   const stopTask = async (id: string) => setError(failed(await api().chatStopTask(id)));
   const tasks = s.tasks ?? [];
@@ -1458,7 +1492,7 @@ export function ChatApp() {
             Outputs <span className="tabular-nums">{session.outputs.length}</span>
           </Button>
         )}
-        {!!s.agents?.length && (
+        {(!!s.agents?.length || workers.length > 0) && (
           <Button
             size="sm"
             variant="quiet"
@@ -1527,6 +1561,11 @@ export function ChatApp() {
               }}
             >
               <div className={cx(COLUMN, "pt-6 pb-8")}>
+                {startedBy && (
+                  <p className="mb-4 flex" data-testid="chat-started-by">
+                    <StartedBy by={startedBy} onOpen={() => void openStarter(startedBy)} />
+                  </p>
+                )}
                 {session.description && (
                   <p
                     className="selectable mb-6 break-words text-fg-2"
@@ -1965,6 +2004,8 @@ export function ChatApp() {
               ) : (
                 <AgentList
                   agents={agents}
+                  workers={workers}
+                  onOpenWorker={(key) => void openSession(key)}
                   onOpen={(id) => setPane({ kind: "agents", agent: id })}
                   onStop={(id) => void stopAgent(id)}
                   onClose={() => setPane(null)}

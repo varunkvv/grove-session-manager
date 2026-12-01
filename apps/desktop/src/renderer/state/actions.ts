@@ -5,6 +5,7 @@ import type {
   ProjectId,
   SessionKey,
   StartAgentRequest,
+  WorkerOf,
 } from "../../shared/ipc.ts";
 import type { Intent } from "../logic/keyboard.ts";
 import { nextActiveKey } from "../logic/rows.ts";
@@ -190,6 +191,13 @@ export function openChat(key: SessionKey | undefined, label: string, show?: Chat
     .then((res) => {
       if (report(`Could not open ${label}`, res)) opened(key);
     });
+}
+
+/** the chat that started a worker: its transcript's window, or the new chat's window while it has none */
+export function openStarter(by: WorkerOf | undefined): void {
+  if (!by) return;
+  if (by.key) openChat(by.key, by.title ?? "that chat");
+  else void api().showWindow(by.chat);
 }
 
 /**

@@ -91,3 +91,25 @@ describe("chat windows' order", () => {
     expect(all.windows()).toEqual(["c", "a2"]);
   });
 });
+
+describe("a chat window's workers", () => {
+  it("is told when one moved, only the window of that chat, and not once it is closed", () => {
+    const { all, of } = windows();
+    all.open("a");
+    all.open("b");
+    const sent = (id: string) => {
+      const send = vi.fn();
+      (of(id) as unknown as { webContents: { send: typeof send } }).webContents.send = send;
+      return send;
+    };
+    const a = sent("a");
+    const b = sent("b");
+    all.workersMoved("a");
+    expect(a).toHaveBeenCalledWith("grove:chat:workers", {});
+    expect(b).not.toHaveBeenCalled();
+    of("a")?.close();
+    all.workersMoved("a");
+    all.workersMoved("never opened");
+    expect(a).toHaveBeenCalledTimes(1);
+  });
+});

@@ -27,7 +27,7 @@ import {
   turnParts,
   workLine,
 } from "../logic/views.ts";
-import { openChat, openWith, review } from "../state/actions.ts";
+import { openChat, openStarter, openWith, review } from "../state/actions.ts";
 import { useChatScope } from "../state/chatScope.ts";
 import { type Section, useStore } from "../state/store.ts";
 import { Ask } from "./Asks.tsx";
@@ -51,6 +51,7 @@ import {
   RuntimeChip,
   SendButton,
   Spinner,
+  StartedBy,
   StateLabel,
   TaskMark,
   Time,
@@ -965,6 +966,10 @@ export function SessionPanel({
           )}
           <RuntimeChip runtime={session.runtime} />
           <Time at={at} />
+          {session.startedBy && (
+            // a worker: the chat that started it is one click back
+            <StartedBy by={session.startedBy} onOpen={() => openStarter(session.startedBy)} />
+          )}
         </div>
         {/* a session grove hosts has its live agents in the session card, from its own stream */}
         {session.agents && !(chat && session.runtime === "grove") && (
