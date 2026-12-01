@@ -445,10 +445,11 @@ async function start(): Promise<void> {
     onReset: (from, to, where) => {
       const project = fresh.get(from)?.project ?? projects.hitFor(from)?.project;
       fresh.delete(from);
+      fresh.set(to, { ...(project ? { project } : {}), where });
+      // before the move: it says the list moved at once, and that goes to the window under its new id
+      chatWindows.rekey(from, to);
       // then a read: a notice waiting on the chat's old id can go out under the new one now
       void workerList.move(from, to).then(() => background.read());
-      fresh.set(to, { ...(project ? { project } : {}), where });
-      chatWindows.rekey(from, to);
     },
     // the main window's session card: what it waits on and what it is doing, never its tokens
     onStatus: (sessionId, status) => pusher.send("chat:host", { sessionId, status }),

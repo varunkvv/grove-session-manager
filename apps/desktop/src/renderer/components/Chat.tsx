@@ -687,7 +687,9 @@ export function ChatApp() {
     let live = true;
     void api()
       .chatWorkers()
-      .then((w) => live && setWorkers(w))
+      .then(
+        (w) => live && setWorkers((was) => (JSON.stringify(was) === JSON.stringify(w) ? was : w)),
+      )
       .catch(() => {});
     return () => {
       live = false;

@@ -1,5 +1,9 @@
 // the chat windows' focus order: what ⌘K's Windows lists, and so what ⌘K Enter flips to
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { WorkerList } from "../../src/main/services/workers.ts";
 
 vi.mock("electron", () => {
   let next = 1;
@@ -111,5 +115,24 @@ describe("a chat window's workers", () => {
     all.workersMoved("a");
     all.workersMoved("never opened");
     expect(a).toHaveBeenCalledTimes(1);
+  });
+
+  it("a /clear rekeys the window before the move says the list moved: the push goes to the new id", async () => {
+    const { all, of } = windows();
+    all.open("old");
+    const send = vi.fn();
+    (of("old") as unknown as { webContents: { send: typeof send } }).webContents.send = send;
+    // index.ts's wiring: the windows that have workers are told
+    const list: WorkerList = new WorkerList(
+      mkdtempSync(path.join(os.tmpdir(), "grove-cw-")),
+      () => {
+        for (const id of all.windows()) if (list.of(id).length > 0) all.workersMoved(id);
+      },
+    );
+    await list.add("w1", { chat: "old", project: "p", brief: "b", at: 1 });
+    all.rekey("old", "new");
+    send.mockClear();
+    await list.move("old", "new");
+    expect(send).toHaveBeenCalledWith("grove:chat:workers", {});
   });
 });
